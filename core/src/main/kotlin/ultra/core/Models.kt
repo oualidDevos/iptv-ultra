@@ -19,10 +19,18 @@ data class Item(
     val headers: Map<String, String> = emptyMap(),
     /** Alternative address to try when [url] fails. */
     val fallbackUrl: String = "",
+    /** For an episode, the series it belongs to. */
+    val seriesId: String = "",
 )
 
 @Serializable
-data class Episode(val season: Int, val number: Int, val item: Item)
+data class Episode(val season: Int, val number: Int, val item: Item, val about: String = "", val length: String = "")
+
+/** What a provider tells about a film or series. Any part may be empty. */
+data class Details(
+    val about: String = "", val genre: String = "", val cast: String = "", val director: String = "",
+    val released: String = "", val rating: String = "", val length: String = "", val backdrop: String = "",
+)
 
 @Serializable
 data class Series(

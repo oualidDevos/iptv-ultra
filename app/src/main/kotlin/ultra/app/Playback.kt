@@ -49,6 +49,9 @@ class Playback(private val context: Context, private val scope: CoroutineScope) 
     /** Called when a film or episode should have its position saved. */
     var onPosition: (Item, Long, Long) -> Unit = { _, _, _ -> }
 
+    /** Called when a film or episode has played to its end. */
+    var onEnd: (Item) -> Unit = {}
+
     private data class Attempt(val url: String, val mime: String?)
     private var attempts = emptyList<Attempt>()
     private var attempt = 0
@@ -76,7 +79,7 @@ class Playback(private val context: Context, private val scope: CoroutineScope) 
                     item?.fallbackUrl?.takeIf { it.isNotBlank() }?.let { fallbackWorks = attempts[attempt].url == it }
                 }
                 if (state == Player.STATE_ENDED) {
-                    if (item?.kind == Kind.LIVE && !player.isCurrentMediaItemSeekable) again() else savePosition()
+                    if (item?.kind == Kind.LIVE && !player.isCurrentMediaItemSeekable) again() else { savePosition(); item?.let { i -> scope.launch { if (item?.id == i.id) onEnd(i) } } }
                 }
                 refresh()
             }

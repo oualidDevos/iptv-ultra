@@ -86,7 +86,7 @@ object M3u {
                             val showName = show.trim(' ', '-', '.', '_').ifBlank { name }
                             val key = showName.lowercase() + "|" + g
                             showInfo.putIfAbsent(key, showName to item)
-                            shows.getOrPut(key) { ArrayList() } += Episode(s.toInt(), e.toInt(), item)
+                            shows.getOrPut(key) { ArrayList() } += Episode(s.toInt(), e.toInt(), item.copy(seriesId = "m3u|$key"))
                         }
                     }
                     pending = false; title = ""; attrs = emptyMap(); group = ""; headers = LinkedHashMap()

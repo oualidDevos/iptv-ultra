@@ -78,28 +78,54 @@ class Xtream(server: String, private val user: String, private val pass: String,
         }.distinctBy { it.id }
     }
 
-    fun episodes(series: Series): List<Episode> {
-        val root = json.parseToJsonElement(text("$base/player_api.php?$auth&action=get_series_info&series_id=${enc(series.remoteId)}"))
+    fun movie(item: Item): Details {
+        val root = json.parseToJsonElement(text("$base/player_api.php?$auth&action=get_vod_info&vod_id=${enc(item.id.substringAfter('|'))}"))
+        return details((root as? JsonObject)?.get("info"))
+    }
+
+    fun series(series: Series): Pair<Details, List<Episode>> {
+        val root = json.parseToJsonElement(text("$base/player_api.php?$auth&action=get_series_info&series_id=${enc(series.remoteId)}")) as? JsonObject
         // "episodes" is an object keyed by season, or a list of lists.
-        val lists = when (val e = (root as? JsonObject)?.get("episodes")) {
+        val lists = when (val e = root?.get("episodes")) {
             is JsonObject -> e.values
             is JsonArray -> e
             else -> emptyList()
         }
-        return lists.flatMap { (it as? JsonArray).orEmpty() }.mapNotNull { it as? JsonObject }.mapNotNull { o ->
+        val episodes = lists.flatMap { (it as? JsonArray).orEmpty() }.mapNotNull { it as? JsonObject }.mapNotNull { o ->
             val id = o.str("id").ifBlank { return@mapNotNull null }
             val season = o.str("season").toIntOrNull() ?: 1
             val number = o.str("episode_num").toIntOrNull() ?: 0
-            val art = (o["info"] as? JsonObject)?.str("movie_image").orEmpty()
+            val info = o["info"] as? JsonObject
             Episode(
                 season, number,
                 Item(
                     "xe|$id", o.str("title").ifBlank { "Episode $number" },
                     "$base/series/$path/$id.${o.str("container_extension").ifBlank { "mp4" }}",
-                    Kind.EPISODE, series.group, art.ifBlank { series.poster },
+                    Kind.EPISODE, series.group, info?.str("movie_image").orEmpty().ifBlank { series.poster }, seriesId = series.id,
                 ),
+                info?.first("plot", "description", "overview").orEmpty(), info?.length().orEmpty(),
             )
         }.distinctBy { it.item.id }.sortedWith(compareBy({ it.season }, { it.number }))
+        return details(root?.get("info")) to episodes
+    }
+
+    /** Providers name these fields differently, and send an empty list when they know nothing. */
+    private fun details(e: JsonElement?): Details {
+        val o = e as? JsonObject ?: return Details()
+        val backdrop = when (val b = o["backdrop_path"]) { is JsonArray -> (b.firstOrNull() as? JsonPrimitive)?.contentOrNull.orEmpty(); is JsonPrimitive -> b.contentOrNull.orEmpty(); else -> "" }
+        return Details(
+            o.first("plot", "description", "overview"), o.first("genre"), o.first("cast", "actors"), o.first("director"),
+            o.first("releasedate", "releaseDate", "release_date", "year"),
+            o.first("rating").takeIf { (it.toDoubleOrNull() ?: 0.0) > 0 }.orEmpty(), o.length(), backdrop.takeIf { it.startsWith("http") }.orEmpty(),
+        )
+    }
+
+    /** "01:45:10" or seconds, as "1 h 45 min". */
+    private fun JsonObject.length(): String {
+        val clock = str("duration").split(':').map { it.toIntOrNull() }
+        val minutes = str("duration_secs").toIntOrNull()?.div(60)?.takeIf { it > 0 }
+            ?: if (clock.size == 3 && null !in clock) clock[0]!! * 60 + clock[1]!! else 0
+        return when { minutes <= 0 -> ""; minutes < 60 -> "$minutes min"; else -> "${minutes / 60} h ${minutes % 60} min" }
     }
 
     /** Without names for the groups, the content is still worth having. */
@@ -181,3 +207,6 @@ class Xtream(server: String, private val user: String, private val pass: String,
 }
 
 private fun JsonObject.str(key: String): String = (get(key) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+
+/** The first of these fields that says something. */
+private fun JsonObject.first(vararg keys: String) = keys.firstNotNullOfOrNull { k -> str(k).takeIf { it.isNotBlank() && it != "N/A" && it != "null" } }.orEmpty()

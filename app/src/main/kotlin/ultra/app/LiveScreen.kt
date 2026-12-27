@@ -80,7 +80,7 @@ private fun StageInfo(m: Model, modifier: Modifier = Modifier) {
             else IconPress(Icons.Full, "Full screen") { m.full = true }
         }
         NowNext(m, item)
-        if (LocalTv.current) m.programme(item)?.about?.takeIf { it.isNotBlank() }?.let { T(it, color = Mute, lines = 5) }
+        m.programme(item)?.about?.takeIf { it.isNotBlank() }?.let { T(it, size = if (LocalTv.current) 16.sp else 15.sp, color = Mute, lines = if (LocalTv.current) 5 else 2) }
     }
 }
 

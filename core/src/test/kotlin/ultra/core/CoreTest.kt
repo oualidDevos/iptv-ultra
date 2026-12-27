@@ -76,7 +76,8 @@ class CoreTest {
         "get_live_streams" to """[{"num":7,"name":"N","stream_id":12,"stream_icon":null,"category_id":5,"epg_channel_id":"n.uk"}]""",
         "get_vod_streams" to """[{"name":"F","stream_id":"3","container_extension":"mkv"}]""",
         "get_series" to """[{"series_id":9,"name":"S","cover":"c"}]""",
-        "get_series_info" to """{"episodes":{"1":[{"id":"88","episode_num":"2","title":"B","season":1,"info":[]},{"id":"87","episode_num":1,"title":"A","season":1}]}}""",
+        "get_vod_info&vod_id=3" to """{"info":{"plot":"","description":"About F","genre":"Drama","cast":"X, Y","rating":"7.4","releasedate":"2020-02-01","duration":"01:45:10","backdrop_path":["http://b/1.jpg"]}}""",
+        "get_series_info" to """{"info":[],"episodes":{"1":[{"id":"88","episode_num":"2","title":"B","season":1,"info":[]},{"id":"87","episode_num":1,"title":"A","season":1,"info":{"plot":"First","duration_secs":2400}}]}}""",
     )
     private fun xtream(a: Map<String, String> = answers) = Xtream("h:80/", "me", "p w", object : Fetch {
         override fun <T> open(url: String, use: (java.io.InputStream) -> T): T {
@@ -92,7 +93,12 @@ class CoreTest {
         assertEquals("http://h:80/live/me/p%20w/12.m3u8", lib.live.single().url)
         assertEquals("News", lib.live.single().group); assertEquals("", lib.live.single().logo)
         assertEquals("http://h:80/movie/me/p%20w/3.mkv", lib.movies.single().url)
-        assertEquals(listOf("A", "B"), x.episodes(lib.series.single()).map { it.item.name })
+        val (about, episodes) = x.series(lib.series.single())
+        assertEquals(Details(), about)
+        assertEquals(listOf("A", "B"), episodes.map { it.item.name })
+        assertEquals("First" to "40 min", episodes[0].about to episodes[0].length)
+        assertEquals("xs|9", episodes[0].item.seriesId)
+        assertEquals(Details("About F", "Drama", "X, Y", "", "2020-02-01", "7.4", "1 h 45 min", "http://b/1.jpg"), x.movie(lib.movies.single()))
     }
 
     @Test fun copesWithOddServers() {

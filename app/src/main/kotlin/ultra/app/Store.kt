@@ -19,7 +19,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import ultra.core.*
 
-const val USER_AGENT = "IptvUltra/0.3 (Android) ExoPlayer"
+const val USER_AGENT = "IptvUltra/0.4 (Android) ExoPlayer"
 
 class HttpException(val code: Int) : IOException("HTTP $code")
 
@@ -91,7 +91,8 @@ class Store(private val context: Context) {
         return out
     }
 
-    fun episodes(s: Source, series: Series) = xtream(s).episodes(series)
+    fun series(s: Source, series: Series) = xtream(s).series(series)
+    fun movie(s: Source, item: Item) = xtream(s).movie(item)
 
     private fun xtream(s: Source) = Xtream(s.url, s.username, s.password, object : Fetch {
         override fun <T> open(url: String, use: (InputStream) -> T) = this@Store.open(url, use)

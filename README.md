@@ -7,7 +7,8 @@ A personal IPTV player for Android phones and Android TV, in one app. It is a pl
 - Playlists: Xtream Codes login, M3U link or M3U file, several at once, with an offline copy of each
 - Live TV with number keys, channel up and down, favorites, recent channels and automatic reconnecting
 - TV guide (XMLTV, also gzipped) with now, next and a 24 hour grid
-- Movies and series that resume where you stopped
+- Movies and series with description, cast and rating, that resume where you stopped
+- Previous, next, 10 seconds back and forward (or tap twice on a side), and the next episode by itself
 - Sound track, subtitle and picture shape selection
 - Search by text or voice across channels, programmes, movies and series
 - PIN lock that hides groups

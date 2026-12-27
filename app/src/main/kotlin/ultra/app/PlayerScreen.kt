@@ -10,6 +10,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,13 +19,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.media3.common.C
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import ultra.core.Kind
 
 private val digits = listOf(Key.Zero, Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
@@ -37,6 +42,8 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
     var touched by remember { mutableIntStateOf(0) }
     var resize by remember { mutableIntStateOf(0) }
     var choosing by remember { mutableStateOf<Int?>(null) }
+    var about by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val scope = rememberCoroutineScope()
     var typed by remember { mutableStateOf("") }
     val screen = remember { FocusRequester() }
     val playButton = remember { FocusRequester() }
@@ -45,8 +52,8 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
 
     val isTv = LocalTv.current
     BackHandler { if (controls && isTv && p.status != Status.ERROR) controls = false else m.full = false }
-    LaunchedEffect(controls, touched, p.status) {
-        if (controls && p.status == Status.PLAYING && choosing == null) { delay(5000); controls = false }
+    LaunchedEffect(controls, touched, p.status, choosing, about) {
+        if (controls && p.status == Status.PLAYING && choosing == null && about == null) { delay(5000); controls = false }
     }
     LaunchedEffect(controls) { delay(50); runCatching { (if (controls) playButton else screen).requestFocus() } }
     LaunchedEffect(typed) { if (typed.isNotEmpty()) { delay(1500); typed.toIntOrNull()?.let { if (!m.playNumber(it)) m.notice = "There is no channel $it." }; typed = "" } }
@@ -63,6 +70,8 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
             e.key == Key.MediaStop -> { p.stop(); m.full = false }
             e.key == Key.MediaFastForward && !live -> { p.seekBy(30_000); controls = true }
             e.key == Key.MediaRewind && !live -> { p.seekBy(-30_000); controls = true }
+            !live && (e.key == Key.MediaNext || e.key == Key.ChannelUp) -> { m.step(1); controls = true }
+            !live && (e.key == Key.MediaPrevious || e.key == Key.ChannelDown) -> { m.step(-1); controls = true }
             live && e.key == Key.ChannelUp -> { m.zap(1); controls = true }
             live && e.key == Key.ChannelDown -> { m.zap(-1); controls = true }
             live && digit >= 0 -> { typed = (typed + digit).takeLast(5); controls = false }
@@ -80,10 +89,19 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
 
     Box(
         Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent(::key).focusRequester(screen).focusable()
-            .pointerInput(Unit) { detectTapGestures { controls = !controls; touched++ } },
+            .pointerInput(live) {
+                // Tapping twice on the left or right side skips 10 seconds.
+                detectTapGestures(
+                    onDoubleTap = if (live) null else { at ->
+                        val third = size.width / 3f
+                        if (at.x < third) p.seekBy(-10_000) else if (at.x > third * 2) p.seekBy(10_000) else p.toggle()
+                        controls = true; touched++
+                    },
+                ) { controls = !controls; touched++ }
+            },
     ) {
         Video(p, Modifier.fillMaxSize(), resize)
-        if (p.status == Status.LOADING) T("Loading", Modifier.align(Alignment.Center).background(Ground.copy(alpha = 0.8f), Round).padding(18.dp, 10.dp), 18.sp, bold = true)
+        if (p.status == Status.LOADING) T("Loading", Modifier.align(if (controls && !isTv) Alignment.TopCenter else Alignment.Center).padding(top = if (controls && !isTv) 64.dp else 0.dp).background(Ground.copy(alpha = 0.8f), Round).padding(18.dp, 10.dp), 18.sp, bold = true)
         if (typed.isNotEmpty()) T(typed, Modifier.align(Alignment.TopEnd).padding(36.dp).background(Ground, Round).padding(20.dp, 8.dp), 40.sp, bold = true)
         if (p.status == Status.ERROR) Column(
             Modifier.align(Alignment.Center).widthIn(max = 460.dp).background(Ground, Round).padding(22.dp), Arrangement.spacedBy(14.dp),
@@ -97,7 +115,8 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
                 if (!isTv) IconPress(Icons.Back, "Back") { m.full = false }
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     T(if (live) "${item.number}  ${item.name}" else item.name, size = 24.sp, bold = true, lines = 1)
-                    if (item.group.isNotBlank()) T(item.group, color = Mute, lines = 1)
+                    val under = m.seriesOf(item)?.name ?: item.group
+                    if (under.isNotBlank()) T(under, color = Mute, lines = 1)
                 }
                 T(clock(m.now), size = 22.sp, bold = true)
             }
@@ -109,20 +128,13 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
             ) {
                 if (live) NowNext(m, item) else SeekBar(p) { touched++ }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val on = p.status == Status.PLAYING
-                    IconPress(
-                        if (p.status == Status.ERROR) Icons.Refresh else if (on) Icons.Pause else Icons.Play,
-                        if (p.status == Status.ERROR) "Try again" else if (on) "Pause" else "Play",
-                        Modifier.focusRequester(playButton), Raised, 54.dp,
-                    ) { p.toggle(); touched++ }
-                    if (live) {
-                        IconPress(Icons.Previous, "Previous channel", size = 54.dp) { m.zap(-1); touched++ }
-                        IconPress(Icons.Next, "Next channel", size = 54.dp) { m.zap(1); touched++ }
-                    }
+                    // A phone has the main buttons in the middle of the picture, within reach of both thumbs.
+                    if (isTv || p.status == Status.ERROR) MainButtons(m, live, 54.dp, playButton) { touched++ }
                     Spacer(Modifier.weight(1f))
                     p.tracksVersion // read, so that these appear once the tracks are known
                     if (p.choices(C.TRACK_TYPE_AUDIO).size > 1) IconPress(Icons.Audio, "Sound track", size = 54.dp) { choosing = C.TRACK_TYPE_AUDIO }
                     if (p.choices(C.TRACK_TYPE_TEXT).isNotEmpty()) IconPress(Icons.Subtitles, "Subtitles", size = 54.dp) { choosing = C.TRACK_TYPE_TEXT }
+                    IconPress(Icons.Info, "Description", size = 54.dp) { scope.launch { about = aboutPlaying(m, item) } }
                     // PlayerView modes: 0 fit, 4 zoom, 3 fill
                     IconPress(Icons.Shape, "Picture shape", size = 54.dp) { resize = when (resize) { 0 -> 4; 4 -> 3; else -> 0 }; touched++ }
                     if (live) IconPress(if (m.user.isFavorite(item.id)) Icons.StarOn else Icons.Star, "Favorite", size = 54.dp) { m.change { it.toggleFavorite(item.id) }; touched++ }
@@ -130,9 +142,24 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
                 }
             }
         }
+        if (controls && !isTv && p.status != Status.ERROR) Row(
+            Modifier.align(Alignment.Center), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+        ) { MainButtons(m, live, 68.dp, playButton) { touched++ } }
         if (m.notice.isNotBlank()) {
             LaunchedEffect(m.notice) { delay(3000); m.notice = "" }
             T(m.notice, Modifier.align(Alignment.Center).background(Ground, Round).padding(18.dp, 10.dp))
+        }
+    }
+
+    about?.let { (title, text) ->
+        Dialog({ about = null }) {
+            val close = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { close.requestFocus() } }
+            Column(Modifier.widthIn(max = 560.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
+                T(title, size = 21.sp, bold = true)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { T(text.ifBlank { "Your provider has no description for this." }) }
+                Action("Close", modifier = Modifier.focusRequester(close)) { about = null }
+            }
         }
     }
 
@@ -155,6 +182,26 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
             }
         }
     }
+}
+
+@Composable
+private fun MainButtons(m: Model, live: Boolean, size: Dp, play: FocusRequester, onUse: () -> Unit) {
+    val p = m.playback
+    val on = p.status == Status.PLAYING || p.status == Status.LOADING
+    val error = p.status == Status.ERROR
+    val glyph = size * 0.46f
+    // A button that has nothing to go to keeps its place, so that the others don't move.
+    @Composable fun step(icon: ImageVector, label: String, by: Int) = Box(Modifier.size(size)) {
+        if (live || m.canStep(by)) IconPress(icon, label, size = size, glyph = glyph) { if (live) m.zap(by) else m.step(by); onUse() }
+    }
+    step(Icons.Previous, if (live) "Previous channel" else "Previous", -1)
+    if (!live && !error) Skip10(false, size) { p.seekBy(-10_000); onUse() }
+    IconPress(
+        if (error) Icons.Refresh else if (on) Icons.Pause else Icons.Play, if (error) "Try again" else if (on) "Pause" else "Play",
+        Modifier.focusRequester(play), Raised.copy(alpha = 0.85f), size, glyph,
+    ) { p.toggle(); onUse() }
+    if (!live && !error) Skip10(true, size) { p.seekBy(10_000); onUse() }
+    step(Icons.Next, if (live) "Next channel" else "Next", 1)
 }
 
 @Composable

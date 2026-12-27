@@ -38,6 +38,9 @@ class Model(private val store: Store, val playback: Playback, private val scope:
     var full by mutableStateOf(false)
     var pip by mutableStateOf(false)
     var openSeries by mutableStateOf<Series?>(null)
+    var openFilm by mutableStateOf<Item?>(null)
+    /** Where the remote's focus goes back to when a film or series page closes. */
+    var lastOpened by mutableStateOf("")
     var addingSource by mutableStateOf(false)
     var unlocked by mutableStateOf(false); private set
 
@@ -45,7 +48,9 @@ class Model(private val store: Store, val playback: Playback, private val scope:
     var pinAsk by mutableStateOf<(() -> Unit)?>(null)
 
     /** The channels that channel up and down move through. */
-    private var zapList = emptyList<Item>()
+    private var zapList by mutableStateOf(emptyList<Item>())
+    private val seriesCache = HashMap<String, Pair<Details, List<Episode>>>()
+    private val filmCache = HashMap<String, Details>()
     private val saving = Mutex()
     private var loading: Job? = null
 
@@ -56,6 +61,7 @@ class Model(private val store: Store, val playback: Playback, private val scope:
 
     init {
         playback.onPosition = { item, at, length -> change { it.remember(item, at, length, System.currentTimeMillis()) } }
+        playback.onEnd = { if (it.kind == Kind.EPISODE && canStep(1)) step(1) }
         scope.launch {
             user = withContext(Dispatchers.IO) { store.user() }
             loadSource()
@@ -82,26 +88,54 @@ class Model(private val store: Store, val playback: Playback, private val scope:
 
     // Playing
 
-    fun play(item: Item, from: List<Item> = emptyList()) {
-        if (!allowed(item)) { pinAsk = { play(item, from) }; return }
-        if (from.isNotEmpty()) zapList = from
-        playback.play(item, user.position(item.id)?.at ?: 0)
+    fun play(item: Item, from: List<Item> = emptyList(), startOver: Boolean = false) {
+        if (!allowed(item)) { pinAsk = { play(item, from, startOver) }; return }
+        when {
+            from.isNotEmpty() -> zapList = from
+            zapList.any { it.id == item.id } -> Unit
+            item.kind == Kind.MOVIE -> zapList = films.filter { it.group == item.group }
+            item.kind == Kind.EPISODE -> {
+                // Resumed from "Continue watching": look up its neighbours meanwhile.
+                zapList = emptyList()
+                library.series.firstOrNull { it.id == item.seriesId }?.let { s ->
+                    scope.launch { runCatching { episodes(s) }.getOrNull()?.let { l -> if (playback.item?.id == item.id) zapList = l.second.map { it.item } } }
+                }
+            }
+            else -> zapList = emptyList()
+        }
+        playback.play(item, if (startOver) 0 else user.position(item.id)?.at ?: 0)
         change { it.watched(item.id) }
     }
 
-    /** First press plays in the page, the next one opens it full screen. Films open full screen at once. */
+    /** Plays full screen. */
+    fun watch(item: Item, from: List<Item> = emptyList(), startOver: Boolean = false) {
+        if (!allowed(item)) { pinAsk = { watch(item, from, startOver) }; return }
+        full = true
+        play(item, from, startOver)
+    }
+
+    /** A film opens its page. A channel first plays in the page, and full screen when pressed again. */
     fun open(item: Item, from: List<Item> = emptyList()) {
-        if (item.kind != Kind.LIVE) { full = true; play(item, from); if (playback.item?.id != item.id) full = false }
+        if (item.kind == Kind.MOVIE) { lastOpened = item.id; openFilm = item }
+        else if (item.kind == Kind.EPISODE) watch(item, from)
         else if (playback.item?.id == item.id && playback.status != Status.ERROR) full = true
         else play(item, from)
     }
 
     fun zap(step: Int) {
-        val list = zapList.ifEmpty { live }.filter(::allowed)
+        val list = zapList.filter { it.kind == Kind.LIVE }.ifEmpty { live }.filter(::allowed)
         if (list.isEmpty()) return
         val i = list.indexOfFirst { it.id == playback.item?.id }
         play(list[(i + step).mod(list.size)])
     }
+
+    /** Previous and next film or episode. Unlike channels, these stop at the ends of the list. */
+    private fun neighbour(step: Int) = zapList.indexOfFirst { it.id == playback.item?.id }.takeIf { it >= 0 }?.let { zapList.getOrNull(it + step) }?.takeIf(::allowed)
+    fun canStep(step: Int) = neighbour(step) != null
+    fun step(step: Int) { neighbour(step)?.let { play(it) } }
+
+    fun showSeries(s: Series) { lastOpened = s.id; openSeries = s }
+    fun seriesOf(item: Item) = library.series.firstOrNull { it.id == item.seriesId }
 
     fun playNumber(n: Int): Boolean {
         val item = live.firstOrNull { it.number == n } ?: return false
@@ -210,12 +244,20 @@ class Model(private val store: Store, val playback: Playback, private val scope:
         if (current) { reset(); loading = scope.launch { loadSource() } }
     }
 
-    private fun reset() { group = ALL; openSeries = null; full = false; zapList = emptyList(); tab = Tab.LIVE }
+    private fun reset() { group = ALL; openSeries = null; openFilm = null; full = false; zapList = emptyList(); tab = Tab.LIVE }
 
-    suspend fun episodes(s: Series): List<Episode> {
-        if (s.episodes.isNotEmpty() || s.remoteId.isBlank()) return s.episodes
-        val source = user.source ?: return emptyList()
-        return withContext(Dispatchers.IO) { store.episodes(source, s) }
+    suspend fun episodes(s: Series): Pair<Details, List<Episode>> {
+        if (s.remoteId.isBlank()) return Details(s.plot) to s.episodes
+        val source = user.source ?: return Details() to emptyList()
+        val key = "${source.id}/${s.id}"
+        return seriesCache[key] ?: withContext(Dispatchers.IO) { store.series(source, s) }.also { if (it.second.isNotEmpty()) seriesCache[key] = it }
+    }
+
+    /** Null when the playlist has no way of telling, which is so for M3U. */
+    suspend fun details(film: Item): Details? {
+        val source = user.source?.takeIf { it.type == SourceType.XTREAM } ?: return null
+        val key = "${source.id}/${film.id}"
+        return filmCache[key] ?: withContext(Dispatchers.IO) { store.movie(source, film) }.also { filmCache[key] = it }
     }
 
     // PIN

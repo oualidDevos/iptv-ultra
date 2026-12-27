@@ -108,8 +108,16 @@ fun Action(text: String, icon: ImageVector? = null, modifier: Modifier = Modifie
     }
 
 @Composable
-fun IconPress(icon: ImageVector, label: String, modifier: Modifier = Modifier, base: Color = Color.Transparent, size: Dp = 48.dp, onClick: () -> Unit) =
-    Press(onClick, modifier.size(size), base = base, label = label, pad = PaddingValues(0.dp), align = Alignment.Center) { Glyph(icon) }
+fun IconPress(icon: ImageVector, label: String, modifier: Modifier = Modifier, base: Color = Color.Transparent, size: Dp = 48.dp, glyph: Dp = 24.dp, onClick: () -> Unit) =
+    Press(onClick, modifier.size(size), base = base, label = label, pad = PaddingValues(0.dp), align = Alignment.Center) { Glyph(icon, glyph) }
+
+/** The arrow with a 10 inside it. */
+@Composable
+fun Skip10(forward: Boolean, size: Dp, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    Press(onClick, modifier.size(size), label = if (forward) "10 seconds forward" else "10 seconds back", pad = PaddingValues(0.dp), align = Alignment.Center) {
+        Glyph(if (forward) Icons.Forward10 else Icons.Back10, size * 0.62f)
+        T("10", Modifier.padding(top = size * 0.05f), (size.value * 0.17f).sp, bold = true)
+    }
 
 @Composable
 fun Glyph(icon: ImageVector, size: Dp = 24.dp, color: Color = LocalInk.current) =
@@ -200,6 +208,9 @@ object Icons {
     val Pause = line("M8 5v14 M16 5v14")
     val Next = line("M6 5l9 7-9 7z M18.5 5v14", true)
     val Previous = line("M18 5l-9 7 9 7z M5.5 5v14", true)
+    val Back10 = line("M12 5a8 8 0 1 1-7.5 5.2 M12.6 1.9L9.3 5l3.3 3.1")
+    val Forward10 = line("M12 5a8 8 0 1 0 7.5 5.2 M11.4 1.9L14.7 5l-3.3 3.1")
+    val Info = line("M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17z M12 11v5 M12 7.8v0.1")
     val Audio = line("M4 9.5v5h4l5 4v-13l-5 4z M16.5 9a4.2 4.2 0 0 1 0 6 M19 6.5a7.8 7.8 0 0 1 0 11")
     val Subtitles = line("M3 5h18v14H3z M7 12h4 M14 12h3 M7 15.5h7")
     val Shape = line("M3 6h18v12H3z M7 12v-2.5h2.5 M17 12v2.5h-2.5")
