@@ -3,6 +3,8 @@ package ultra.app
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,11 +15,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import ultra.core.*
 
 @Composable
@@ -46,25 +53,35 @@ fun AddSource(m: Model) {
         }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { f ->
-        if (f != null) add(Source("", name.ifBlank { "My playlist" }, SourceType.M3U_FILE, epgUrl = epg.trim()), f)
+        if (f != null) add(Source("", name.ifBlank { tr("My playlist") }, SourceType.M3U_FILE, epgUrl = epg.trim()), f)
     }
     fun submit() {
-        val host = url.substringAfter("://").substringBefore('/').substringBefore(':')
-        val s = Source("", name.trim().ifBlank { host }, type, url.trim(), user.trim(), pass.trim(), epg.trim())
+        val s = Source("", name.trim().ifBlank { hostOf(url) }, type, url.trim(), user.trim(), pass.trim(), epg.trim())
         when {
-            url.isBlank() -> problem = if (type == SourceType.XTREAM) "Enter the server URL." else "Enter the playlist address."
-            type == SourceType.XTREAM && (user.isBlank() || pass.isBlank()) -> problem = "Enter the username and password from your provider."
+            url.isBlank() -> problem = if (type == SourceType.XTREAM) tr("Enter the server URL.") else tr("Enter the playlist address.")
+            type == SourceType.XTREAM && (user.isBlank() || pass.isBlank()) -> problem = tr("Enter the username and password from your provider.")
             else -> add(s)
         }
     }
 
+    // A remote is slow to type with, so a TV also takes the playlist from a phone.
+    var address by remember { mutableStateOf<String?>(null) }
+    if (LocalTv.current) DisposableEffect(Unit) {
+        val entry = runCatching {
+            PhoneEntry { s -> runBlocking(Dispatchers.Main) { m.addSource(s) }.also { if (it == null) m.addingSource = false } }
+        }.getOrNull()
+        address = entry?.let { e -> lanAddress()?.let { "http://$it:${e.port}${e.path}" } }
+        onDispose { entry?.stop() }
+    }
+
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-        ColourBars(Modifier.fillMaxWidth(), if (welcome) 88.dp else 10.dp)
-        Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(20.dp, 24.dp), Arrangement.spacedBy(16.dp)) {
-            T(if (welcome) "Iptv Ultra" else "Add a playlist", size = 34.sp, bold = true)
-            if (welcome) T("Add the playlist from your TV provider to start watching.", size = 17.sp, color = Mute)
+        ColourBars(Modifier.fillMaxWidth(), if (welcome && address == null) 88.dp else 10.dp)
+        Row {
+        Column(Modifier.widthIn(max = 620.dp).weight(1f).padding(20.dp, 24.dp), Arrangement.spacedBy(16.dp)) {
+            T(if (welcome) "Iptv Ultra" else tr("Add a playlist"), size = 34.sp, bold = true)
+            if (welcome) T(tr("Add the playlist from your TV provider to start watching."), size = 17.sp, color = Mute)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(SourceType.XTREAM to "Xtream Codes", SourceType.M3U_URL to "M3U link", SourceType.M3U_FILE to "File").forEachIndexed { i, (t, label) ->
+                listOf(SourceType.XTREAM to "Xtream Codes", SourceType.M3U_URL to tr("M3U link"), SourceType.M3U_FILE to tr("File")).forEachIndexed { i, (t, label) ->
                     Press({ type = t; problem = "" }, Modifier.weight(if (i == 0) 1.5f else 1f).heightIn(min = 48.dp).then(if (i == 0) Modifier.focusRequester(first) else Modifier), base = if (type == t) Raised else Panel, active = type == t, align = Alignment.Center) {
                         T(label, bold = type == t, lines = 1)
                     }
@@ -72,31 +89,47 @@ fun AddSource(m: Model) {
             }
             when (type) {
                 SourceType.XTREAM -> {
-                    Field(url, { url = it }, "Server URL, such as http://example.com:8080", type = KeyboardType.Uri)
-                    Field(user, { user = it }, "Username")
-                    Field(pass, { pass = it }, "Password", secret = true, type = KeyboardType.Password)
+                    Field(url, { url = it }, tr("Server URL, such as http://example.com:8080"), type = KeyboardType.Uri)
+                    Field(user, { user = it }, tr("Username"))
+                    Field(pass, { pass = it }, tr("Password"), secret = true, type = KeyboardType.Password)
                 }
-                SourceType.M3U_URL -> Field(url, { url = it }, "Playlist address", type = KeyboardType.Uri)
-                else -> T("Choose an M3U or M3U8 file from this device.", color = Mute)
+                SourceType.M3U_URL -> Field(url, { url = it }, tr("Playlist address"), type = KeyboardType.Uri)
+                else -> T(tr("Choose an M3U or M3U8 file from this device."), color = Mute)
             }
-            Field(name, { name = it }, "Name (optional)")
-            if (type != SourceType.XTREAM) Field(epg, { epg = it }, "TV guide address, XMLTV (optional)", type = KeyboardType.Uri, ime = ImeAction.Done)
+            Field(name, { name = it }, tr("Name (optional)"))
+            if (type != SourceType.XTREAM) Field(epg, { epg = it }, tr("TV guide address, XMLTV (optional)"), type = KeyboardType.Uri, ime = ImeAction.Done)
             if (problem.isNotBlank()) T(problem, color = Bars[0])
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (type == SourceType.M3U_FILE) Action(if (busy) "Reading the playlist" else "Choose a file", main = true, enabled = !busy) {
-                    try { pick.launch(arrayOf("*/*")) } catch (e: android.content.ActivityNotFoundException) { problem = "This device has no file picker. Use a link instead." }
+                if (type == SourceType.M3U_FILE) Action(if (busy) tr("Reading the playlist") else tr("Choose a file"), main = true, enabled = !busy) {
+                    try { pick.launch(arrayOf("*/*")) } catch (e: android.content.ActivityNotFoundException) { problem = tr("This device has no file picker. Use a link instead.") }
                 }
-                else Action(if (busy) "Reading the playlist" else "Add playlist", main = true, enabled = !busy) { submit() }
-                if (welcome) Action("Try test streams", enabled = !busy) { add(Source("", "Test streams", SourceType.TEST)) }
-                else Action("Cancel") { m.addingSource = false }
+                else Action(if (busy) tr("Reading the playlist") else tr("Add playlist"), main = true, enabled = !busy) { submit() }
+                if (welcome) Action(tr("Try test streams"), enabled = !busy) { add(Source("", tr("Test streams"), SourceType.TEST)) }
+                else Action(tr("Cancel")) { m.addingSource = false }
             }
+        }
+        address?.let { PhonePanel(it) }
         }
     }
 }
 
 @Composable
+private fun PhonePanel(address: String) = Column(Modifier.width(300.dp).padding(top = 28.dp, end = 28.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
+    T(tr("Easier with your phone"), size = 20.sp, bold = true)
+    val code = remember(address) { qr(address) }
+    Canvas(Modifier.size(170.dp).background(Color.White).padding(12.dp)) {
+        val side = size.width / code.size
+        // A little overlap, so that no lines show between the squares.
+        code.forEachIndexed { y, row -> row.forEachIndexed { x, on -> if (on) drawRect(Color.Black, Offset(x * side, y * side), Size(side + 0.6f, side + 0.6f)) } }
+    }
+    T(tr("Point its camera at the code, or open this address in its browser. The phone has to be on the same Wi-Fi."), size = 15.sp, color = Mute)
+    LeftToRight { T(address, size = 15.sp, bold = true) }
+}
+
+@Composable
 fun SettingsScreen(m: Model) {
     var newPin by remember { mutableStateOf(false) }
+    var language by remember { mutableStateOf(false) }
     var managing by remember { mutableStateOf(false) }
     var account by remember { mutableStateOf<Account?>(null) }
     LaunchedEffect(m.user.source?.id) { account = null; account = runCatching { m.account() }.getOrNull() }
@@ -108,64 +141,69 @@ fun SettingsScreen(m: Model) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Column(Modifier.widthIn(max = 720.dp).padding(16.dp, 18.dp, 16.dp, 32.dp), Arrangement.spacedBy(10.dp)) {
-            T("Playlists", size = 22.sp, bold = true)
+            T(tr("Playlists"), size = 22.sp, bold = true)
             m.user.sources.forEach { s ->
                 val on = m.user.source?.id == s.id
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Press({ guarded { m.useSource(s.id) } }, Modifier.weight(1f).heightIn(min = 60.dp), base = if (on) Raised else Panel, active = on) {
                         Column {
                             T(s.name, bold = true, lines = 1)
-                            T(if (on) "${m.library.live.size} channels, ${m.library.movies.size} movies, ${m.library.series.size} series" else "Tap to use", size = 14.sp, dim = true, lines = 2)
+                            T(if (on) tr("%1\$s channels, %2\$s movies, %3\$s series", m.library.live.size, m.library.movies.size, m.library.series.size) else tr("Tap to use"), size = 14.sp, dim = true, lines = 2)
                             if (on) account?.let { a ->
-                                val until = a.expires?.let { "Active until " + java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(date) } ?: "Active, no end date"
-                                T(until + if (a.maxConnections == "1") ", 1 device at a time" else if (a.maxConnections.isNotBlank() && a.maxConnections != "0") ", ${a.maxConnections} devices at a time" else "", size = 14.sp, dim = true)
+                                val until = a.expires?.let { tr("Active until %s", java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", Words.locale))) } ?: tr("Active, no end date")
+                                T(listOfNotNull(until, when (a.maxConnections) { "", "0" -> null; "1" -> tr("1 device at a time"); else -> tr("%s devices at a time", a.maxConnections) }).joinToString("\n"), size = 14.sp, dim = true)
                             }
                         }
                     }
-                    if (on) IconPress(Icons.Refresh, "Update ${s.name}", base = Panel, size = 60.dp) { m.refresh() }
-                    IconPress(Icons.Close, "Remove ${s.name}", base = Panel, size = 60.dp) { guarded { removing = s } }
+                    if (on) IconPress(Icons.Refresh, tr("Update %s", s.name), base = Panel, size = 60.dp) { m.refresh() }
+                    IconPress(Icons.Close, tr("Remove %s", s.name), base = Panel, size = 60.dp) { guarded { removing = s } }
                 }
                 if (removing?.id == s.id) Row(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                    T("Remove it, with its favorites?", Modifier.weight(1f))
-                    Action("Remove", main = true) { removing = null; m.removeSource(s.id) }
-                    Action("Keep") { removing = null }
+                    T(tr("Remove it, with its favorites and downloads?"), Modifier.weight(1f))
+                    Action(tr("Remove"), main = true) { removing = null; m.removeSource(s.id) }
+                    Action(tr("Keep")) { removing = null }
                 }
             }
-            Action("Add a playlist", Icons.Plus) { guarded { m.addingSource = true } }
+            Action(tr("Add a playlist"), Icons.Plus) { guarded { m.addingSource = true } }
 
-            T("Groups", Modifier.padding(top = 18.dp), 22.sp, bold = true)
-            T("Hide the countries and categories you never watch, or lock them with your PIN.", color = Mute)
-            Action("Choose groups") { guarded { managing = true } }
+            T(tr("Groups"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            T(tr("Hide the countries and categories you never watch, or lock them with your PIN."), color = Mute)
+            Action(tr("Choose groups")) { guarded { managing = true } }
 
-            T("PIN lock", Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            T(tr("PIN lock"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             if (!m.user.hasPin) {
-                T("Set a PIN to lock groups of channels, movies or series.", color = Mute)
-                Action("Set a PIN", Icons.Lock) { newPin = true }
+                T(tr("Set a PIN to lock groups of channels, movies or series."), color = Mute)
+                Action(tr("Set a PIN"), Icons.Lock) { newPin = true }
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (m.unlocked) Action("Lock now", Icons.Lock) { m.lock() }
-                    Action("Remove PIN") { guarded { m.change { it.withoutPin() } } }
+                    if (m.unlocked) Action(tr("Lock now"), Icons.Lock) { m.lock() }
+                    Action(tr("Remove PIN")) { guarded { m.change { it.withoutPin() } } }
                 }
-                T("Locked groups stay hidden until the PIN is entered. Pick them under Choose groups.", color = Mute)
+                T(tr("Locked groups stay hidden until the PIN is entered. Pick them under Choose groups."), color = Mute)
             }
 
-            T("Playback", Modifier.padding(top = 18.dp), 22.sp, bold = true)
-            Switch("Start with the last channel", "Plays it as soon as the app opens", m.user.startWithLastChannel) { on -> m.change { it.copy(startWithLastChannel = on) } }
-            if (!LocalTv.current) Switch("Keep playing in the background", "Sound goes on when the screen is off", m.user.keepPlayingInBackground) { on -> m.change { it.copy(keepPlayingInBackground = on) } }
-            T("Iptv Ultra 0.5. A player only: it comes with no channels.", Modifier.padding(top = 18.dp), 14.sp, color = Mute)
+            T(tr("Downloads"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            Action(tr("Movies and episodes on this device"), Icons.Download) { m.openDownloads = true }
+
+            T(tr("Language"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            Action(Words.names[m.user.language] ?: tr("Same as this device")) { language = true }
+
+            T(tr("Playback"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            Switch(tr("Start with the last channel"), tr("Plays it as soon as the app opens"), m.user.startWithLastChannel) { on -> m.change { it.copy(startWithLastChannel = on) } }
+            if (!LocalTv.current) Switch(tr("Keep playing in the background"), tr("Sound goes on when the screen is off"), m.user.keepPlayingInBackground) { on -> m.change { it.copy(keepPlayingInBackground = on) } }
+            T(tr("Iptv Ultra %s. A player only: it comes with no channels.", "0.6"), Modifier.padding(top = 18.dp), 14.sp, color = Mute)
         }
     }
-    if (newPin) PinDialog("Choose a PIN", "Four digits. If you forget it, you have to clear the app's data.", { newPin = false }) { m.setPin(it); newPin = false; true }
+    if (language) ChoiceDialog(tr("Language"), listOf(Choice(tr("Same as this device"), m.user.language.isEmpty()) { m.setLanguage("") }) + Words.names.map { (code, name) -> Choice(name, m.user.language == code) { m.setLanguage(code) } }) { language = false }
+    if (newPin) PinDialog(tr("Choose a PIN"), tr("Four digits. If you forget it, you have to clear the app's data."), { newPin = false }) { m.setPin(it); newPin = false; true }
 }
-
-private val date = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy")
 
 @Composable
 private fun Switch(title: String, text: String, on: Boolean, onChange: (Boolean) -> Unit) =
     Press({ onChange(!on) }, Modifier.fillMaxWidth().heightIn(min = 60.dp), base = Panel, active = on) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { T(title, bold = true); T(text, size = 14.sp, dim = true) }
-            T(if (on) "On" else "Off", bold = true)
+            T(if (on) tr("On") else tr("Off"), bold = true)
         }
     }
 
@@ -178,13 +216,13 @@ private fun ManageGroups(m: Model, onClose: () -> Unit) {
     val shown = remember(all, filter) { all.filter { it.contains(filter.trim(), true) } }
     Column(Modifier.fillMaxSize().widthIn(max = 720.dp).padding(horizontal = 12.dp)) {
         Row(Modifier.padding(top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconPress(Icons.Back, "Back to settings", onClick = onClose)
-            T("Groups", Modifier.padding(start = 8.dp), 22.sp, bold = true)
+            IconPress(Icons.Back, tr("Back to settings"), onClick = onClose)
+            T(tr("Groups"), Modifier.padding(start = 8.dp), 22.sp, bold = true)
         }
-        Field(filter, { filter = it }, "Find a group, such as FR or Sport", ime = ImeAction.Done)
+        Field(filter, { filter = it }, tr("Find a group, such as FR or Sport"), ime = ImeAction.Done)
         Row(Modifier.padding(vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
-            Action(if (filter.isBlank()) "Show all" else "Show these ${shown.size}") { m.toggleHidden(shown, false) }
-            Action(if (filter.isBlank()) "Hide all" else "Hide these ${shown.size}") { m.toggleHidden(shown, true) }
+            Action(if (filter.isBlank()) tr("Show all") else tr("Show these %s", shown.size)) { m.toggleHidden(shown, false) }
+            Action(if (filter.isBlank()) tr("Hide all") else tr("Hide these %s", shown.size)) { m.toggleHidden(shown, true) }
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(shown, key = { it }) { g ->
@@ -192,12 +230,12 @@ private fun ManageGroups(m: Model, onClose: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Press({ m.toggleHidden(listOf(g), !hidden) }, Modifier.weight(1f).heightIn(min = 50.dp), base = Panel, active = !hidden) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            T(g, Modifier.weight(1f), dim = hidden, lines = 2); T(if (hidden) "Hidden" else "Shown", size = 15.sp, bold = !hidden, dim = hidden)
+                            T(g, Modifier.weight(1f), dim = hidden, lines = 2); T(if (hidden) tr("Hidden") else tr("Shown"), size = 15.sp, bold = !hidden, dim = hidden)
                         }
                     }
                     if (m.user.hasPin) {
                         val locked = m.user.isLocked(g)
-                        IconPress(Icons.Lock, if (locked) "Unlock $g" else "Lock $g", base = if (locked) OnAir else Panel, size = 50.dp) { m.toggleLock(g) }
+                        IconPress(Icons.Lock, if (locked) tr("Unlock %s", g) else tr("Lock %s", g), base = if (locked) OnAir else Panel, size = 50.dp) { m.toggleLock(g) }
                     }
                 }
             }

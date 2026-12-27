@@ -15,10 +15,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
+import ultra.core.Reminder
 
 private val icons = mapOf(
     Tab.LIVE to Icons.Tv, Tab.GUIDE to Icons.Guide, Tab.FILMS to Icons.Film,
@@ -26,7 +29,7 @@ private val icons = mapOf(
 )
 
 @Composable
-fun Root(m: Model, pip: (() -> Unit)?) = BoxWithConstraints(Modifier.fillMaxSize().background(Ground)) {
+fun Root(m: Model, pip: (() -> Unit)?) = CompositionLocalProvider(LocalLayoutDirection provides if (Words.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) { BoxWithConstraints(Modifier.fillMaxSize().background(Ground)) {
     val wide = maxWidth >= 720.dp
     val playing = m.playback.item != null
     val input = LocalInputModeManager.current
@@ -38,21 +41,37 @@ fun Root(m: Model, pip: (() -> Unit)?) = BoxWithConstraints(Modifier.fillMaxSize
         m.full && playing -> PlayerScreen(m, pip)
         m.user.sources.isEmpty() || m.addingSource -> AddSource(m)
         else -> {
-            BackHandler(m.openArchive != null || m.openFilm != null || m.openSeries != null || m.tab != Tab.LIVE) {
-                if (m.openArchive != null) m.openArchive = null else if (m.openFilm != null) m.openFilm = null else if (m.openSeries != null) m.openSeries = null else m.tab = Tab.LIVE
+            BackHandler(m.openDownloads || m.openArchive != null || m.openFilm != null || m.openSeries != null || m.tab != Tab.LIVE) {
+                if (m.openDownloads) m.openDownloads = false else if (m.openArchive != null) m.openArchive = null else if (m.openFilm != null) m.openFilm = null else if (m.openSeries != null) m.openSeries = null else m.tab = Tab.LIVE
             }
             if (wide) Row(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Rail(m)
                 Column(Modifier.weight(1f).fillMaxHeight()) { Screen(m, true, kept) }
             } else Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Column(Modifier.weight(1f)) { Screen(m, false, kept) }
-                if ((m.tab != Tab.LIVE || m.openArchive != null) && playing) MiniPlayer(m)
+                if ((m.tab != Tab.LIVE || m.openArchive != null || m.openDownloads) && playing) MiniPlayer(m)
                 BottomBar(m)
             }
         }
     }
-    if (m.pinAsk != null) PinDialog("Enter your PIN", "This is locked.", { m.pinAsk = null }, m::answerPin)
+    if (m.pinAsk != null) PinDialog(tr("Enter your PIN"), tr("This is locked."), { m.pinAsk = null }, m::answerPin)
     if (!m.full) Notice(m, Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 24.dp else 84.dp))
+    m.due?.let { if (!m.pip) DueDialog(m, it) }
+} }
+
+/** Shown instead of a notification while the app is on screen, which on a TV is the only way to be seen. */
+@Composable
+private fun DueDialog(m: Model, r: Reminder) = Dialog({ m.due = null }) {
+    val watch = remember { FocusRequester() }
+    LaunchedEffect(r.id) { runCatching { watch.requestFocus() } }
+    Column(Modifier.widthIn(max = 460.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
+        T(r.programme.title, size = 22.sp, bold = true)
+        T(tr("%1\$s, %2\$s", r.item.name, clock(r.programme.start)), color = Mute)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Action(tr("Watch now"), Icons.Play, Modifier.focusRequester(watch), main = true) { m.watchReminder(r.id) }
+            Action(tr("Close")) { m.due = null }
+        }
+    }
 }
 
 @Composable
@@ -61,7 +80,8 @@ private fun Screen(m: Model, wide: Boolean, kept: SaveableStateHolder) {
     val series = m.openSeries
     // Lists keep their place and group while a page or the player is open.
     val archive = m.openArchive
-    if (archive != null) ArchivePage(m, archive)
+    if (m.openDownloads) DownloadsPage(m)
+    else if (archive != null) ArchivePage(m, archive)
     else if (film != null) FilmPage(m, film)
     else if (series != null) SeriesPage(m, series)
     else kept.SaveableStateProvider("${m.user.source?.id}/${m.tab}") { TabScreen(m, wide) }
@@ -82,8 +102,8 @@ private fun Rail(m: Model) = Column(Modifier.width(148.dp).fillMaxHeight().backg
     T("Iptv Ultra", Modifier.padding(start = 12.dp, top = 10.dp), 21.sp, bold = true)
     ColourBars(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 14.dp).fillMaxWidth(), 5.dp)
     Tab.entries.forEach { t ->
-        Press({ m.openArchive = null; m.openFilm = null; m.openSeries = null; m.tab = t }, Modifier.fillMaxWidth().height(48.dp), base = if (m.tab == t) Raised else Color.Transparent, active = m.tab == t) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Glyph(icons.getValue(t), 22.dp); T(t.label, bold = m.tab == t, lines = 1) }
+        Press({ m.go(t) }, Modifier.fillMaxWidth().height(48.dp), base = if (m.tab == t) Raised else Color.Transparent, active = m.tab == t) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Glyph(icons.getValue(t), 22.dp); T(tr(t.label), bold = m.tab == t, lines = 1) }
         }
     }
 }
@@ -92,11 +112,11 @@ private fun Rail(m: Model) = Column(Modifier.width(148.dp).fillMaxHeight().backg
 private fun BottomBar(m: Model) = Column(Modifier.background(Panel)) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp)) {
         Tab.entries.forEach { t ->
-            Press({ m.openArchive = null; m.openFilm = null; m.openSeries = null; m.tab = t }, Modifier.weight(1f).height(54.dp), active = m.tab == t, pad = PaddingValues(0.dp), align = Alignment.Center) {
+            Press({ m.go(t) }, Modifier.weight(1f).height(54.dp), active = m.tab == t, pad = PaddingValues(0.dp), align = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     val c = if (m.tab == t) LocalInk.current else Mute
                     Glyph(icons.getValue(t), 22.dp, c)
-                    T(t.label, size = 13.sp, color = c, bold = m.tab == t, lines = 1)
+                    T(tr(t.label), size = 13.sp, color = c, bold = m.tab == t, lines = 1)
                 }
             }
         }
@@ -112,8 +132,8 @@ private fun MiniPlayer(m: Model) = Press({ m.full = true }, Modifier.fillMaxWidt
             i?.let { m.programme(it) }?.let { T(it.title, size = 14.sp, dim = true, lines = 1) }
         }
         val on = m.playback.status == Status.PLAYING
-        IconPress(if (on) Icons.Pause else Icons.Play, if (on) "Pause" else "Play") { m.playback.toggle() }
-        IconPress(Icons.Close, "Stop") { m.playback.stop() }
+        IconPress(if (on) Icons.Pause else Icons.Play, if (on) tr("Pause") else tr("Play")) { m.playback.toggle() }
+        IconPress(Icons.Close, tr("Stop")) { m.playback.stop() }
     }
 }
 
@@ -138,7 +158,7 @@ fun PinDialog(title: String, text: String, onClose: () -> Unit, onPin: (String) 
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     Column(Modifier.background(Panel, Round).padding(24.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
         T(title, size = 21.sp, bold = true)
-        T(if (wrong) "That is not the right PIN. Try again." else text, color = if (wrong) Bars[0] else Mute)
+        T(if (wrong) tr("That is not the right PIN. Try again.") else text, color = if (wrong) Bars[0] else Mute)
         Row(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(14.dp)) {
             repeat(4) { Box(Modifier.size(16.dp).background(if (it < pin.length) Ink else Raised, RoundDot)) }
         }
@@ -149,7 +169,7 @@ fun PinDialog(title: String, text: String, onClose: () -> Unit, onPin: (String) 
                         { when (d) { -1 -> onClose(); -2 -> pin = pin.dropLast(1); else -> press(d) } },
                         Modifier.size(76.dp, 52.dp).then(if (d == 1) Modifier.focusRequester(first) else Modifier),
                         base = Raised, pad = PaddingValues(0.dp), align = Alignment.Center,
-                    ) { T(when (d) { -1 -> "Cancel"; -2 -> "Clear"; else -> "$d" }, size = if (d < 0) 15.sp else 20.sp, bold = true) }
+                    ) { T(when (d) { -1 -> tr("Cancel"); -2 -> tr("Clear"); else -> "$d" }, size = if (d < 0) 15.sp else 20.sp, bold = true) }
                 }
             }
         }

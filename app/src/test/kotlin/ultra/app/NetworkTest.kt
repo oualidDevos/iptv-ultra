@@ -1,0 +1,65 @@
+package ultra.app
+
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.test.*
+import ultra.core.Source
+import ultra.core.SourceType
+
+/** The parts that talk to other devices at home, over real connections to this machine. */
+class NetworkTest {
+    private fun get(url: String, headers: Map<String, String> = emptyMap(), post: String? = null): Triple<Int, String, HttpURLConnection> {
+        val c = URL(url).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection
+        headers.forEach(c::setRequestProperty)
+        if (post != null) { c.doOutput = true; c.outputStream.use { it.write(post.toByteArray()) } }
+        return Triple(c.responseCode, (if (c.responseCode < 400) c.inputStream else c.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty(), c)
+    }
+
+    @Test fun takesAPlaylistFromAPhone() {
+        val got = ArrayList<Source>()
+        val entry = PhoneEntry { got += it; if (it.password == "bad") "Wrong <b>password</b>" else null }
+        val base = "http://localhost:${entry.port}"
+        assertEquals(404, get("$base/").first)
+        assertContains(get(base + entry.path).second, "Xtream Codes")
+        assertContains(get(base + entry.path, post = "type=xtream&server=&user=u&pass=p").second, "Enter the server URL.")
+        val wrong = get(base + entry.path, post = "type=xtream&server=http%3A%2F%2Ftv.example%3A80&user=me%22&pass=bad").second
+        assertContains(wrong, "Wrong &lt;b&gt;password"); assertContains(wrong, "me&quot;")
+        assertContains(get(base + entry.path, post = "type=xtream&server=http%3A%2F%2Ftv.example%3A80&user=me&pass=a%2Bb+c%26").second, "Playlist added")
+        assertEquals(Source("", "tv.example", SourceType.XTREAM, "http://tv.example:80", "me", "a+b c&"), got.last())
+        entry.stop()
+        assertFails { get(base + entry.path) }
+    }
+
+    @Test fun passesStreamsOnToAChromecast() {
+        val origin = LocalServer { r, reply ->
+            when {
+                r.path == "/a/live.m3u8" -> reply.send(200, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:5,\nseg 1.ts?t=1&u=2\n".toByteArray(), mapOf("Content-Type" to "application/octet-stream"))
+                r.path.startsWith("/a/seg") -> reply.send(206, "${r.headers["range"]} ${r.headers["referer"]} ${r.query}".toByteArray(), mapOf("Content-Range" to "bytes 1-2/9", "Content-Type" to "video/mp2t"))
+                else -> reply.send(403, ByteArray(0), emptyMap())
+            }
+        }
+        val relay = Relay()
+        val list = get(relay.address("http://localhost:${origin.port}/a/live.m3u8", mapOf("Referer" to "http://r/"), "localhost")!!)
+        assertEquals("*", list.third.getHeaderField("Access-Control-Allow-Origin"))
+        assertEquals("application/x-mpegURL", list.third.contentType)
+        val lines = list.second.lines()
+        assertContains(lines[1], Regex("URI=\"/[^\"]+key.bin\""))
+        val part = get("http://localhost:${relay.port}${lines[3]}", mapOf("Range" to "bytes=1-2"))
+        assertEquals(206, part.first); assertEquals("bytes=1-2 http://r/ t=1&u=2", part.second); assertEquals("bytes 1-2/9", part.third.getHeaderField("Content-Range"))
+        assertEquals(403, get(relay.address("http://localhost:${origin.port}/x", emptyMap(), "localhost")!!).first)
+        assertEquals(404, get("http://localhost:${relay.port}/other?u=http://localhost").first)
+        relay.stop(); origin.stop()
+    }
+
+    @Test fun everyTextIsTranslated() {
+        val used = (File("src/main/kotlin/ultra/app").listFiles()!!.filter { it.name != "Words.kt" }.flatMap { f -> Regex("""tr\((?:if \([^)]*\) )?"((?:[^"\\]|\\.)*)"(?: else "((?:[^"\\]|\\.)*)")?""").findAll(f.readText()).flatMap { it.groupValues.drop(1) } } +
+            File("../core/src/main/kotlin/ultra/core/Xtream.kt").readText().let { t -> Regex("""Exception\("([^"]+)"""").findAll(t).map { it.groupValues[1] } } +
+            Tab.entries.map { it.label } + listOf(ALL, FAVORITES, RECENT)).filter { it.isNotEmpty() }.map { it.replace("\\$", "$").replace("\\\"", "\"") }.toSet()
+        assertTrue(used.size > 200)
+        assertEquals(emptySet(), used - Words.all.keys)
+        assertEquals(emptySet(), Words.all.keys - used - "expired")
+        fun parts(s: String) = Regex("""%(\d\$)?(\.\d)?[sf%]""").findAll(s).map { it.value }.sorted().toList()
+        Words.all.forEach { (en, t) -> assertEquals(parts(en), parts(t.first), en); assertEquals(parts(en), parts(t.second), en) }
+    }
+}

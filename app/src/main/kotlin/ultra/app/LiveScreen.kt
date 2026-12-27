@@ -1,5 +1,7 @@
 package ultra.app
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +21,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,13 +54,14 @@ private fun Stage(m: Model, list: List<Item>) = Box(Modifier.fillMaxWidth().aspe
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.weight(1f)) { (listOf(Ink) + Bars).forEach { Box(Modifier.weight(1f).fillMaxHeight().background(it)) } }
             Box(Modifier.fillMaxWidth().weight(0.42f).background(Dark), Alignment.CenterStart) {
-                T(if (list.isEmpty()) "No channels here yet" else "Pick a channel to start", Modifier.padding(horizontal = 18.dp), 20.sp, bold = true)
+                T(if (list.isEmpty()) tr("No channels here yet") else tr("Pick a channel to start"), Modifier.padding(horizontal = 18.dp), 20.sp, bold = true)
             }
         }
     } else {
-        Video(p, Modifier.fillMaxSize(), subtitles = m.user.subtitleSize)
+        Video(p, Modifier.fillMaxSize(), subtitles = m.user.subtitleSize, box = m.user.subtitleBox)
+        p.casting.device?.let { T(tr("Playing on %s", it), Modifier.align(Alignment.Center).padding(20.dp), 18.sp, bold = true) }
         Box(Modifier.fillMaxSize().then(if (LocalTv.current) Modifier else Modifier.clickable { m.full = true })) {
-            if (p.status == Status.LOADING) T("Loading", Modifier.align(Alignment.Center).background(Ground.copy(alpha = 0.8f), Round).padding(16.dp, 8.dp), bold = true)
+            if (p.status == Status.LOADING) T(tr("Loading"), Modifier.align(Alignment.Center).background(Ground.copy(alpha = 0.8f), Round).padding(16.dp, 8.dp), bold = true)
             if (p.status == Status.ERROR) T(p.message, Modifier.align(Alignment.Center).padding(20.dp))
         }
     }
@@ -74,11 +78,12 @@ private fun StageInfo(m: Model, modifier: Modifier = Modifier) {
             }
             if (item.kind == Kind.LIVE) {
                 val fav = m.user.isFavorite(item.id)
-                IconPress(if (fav) Icons.StarOn else Icons.Star, if (fav) "Remove from favorites" else "Add to favorites") { m.change { it.toggleFavorite(item.id) } }
+                IconPress(if (fav) Icons.StarOn else Icons.Star, if (fav) tr("Remove from favorites") else tr("Add to favorites")) { m.change { it.toggleFavorite(item.id) } }
             }
-            if (item.archiveDays > 0) IconPress(Icons.Replay, "Past programmes") { m.openArchive = item }
-            if (m.playback.status == Status.ERROR) IconPress(Icons.Refresh, "Try again") { m.playback.tryAgain() }
-            else IconPress(Icons.Full, "Full screen") { m.full = true }
+            if (item.archiveDays > 0) IconPress(Icons.Replay, tr("Past programmes")) { m.openArchive = item }
+            CastButton(p = m.playback)
+            if (m.playback.status == Status.ERROR) IconPress(Icons.Refresh, tr("Try again")) { m.playback.tryAgain() }
+            else IconPress(Icons.Full, tr("Full screen")) { m.full = true }
         }
         NowNext(m, item)
         m.programme(item)?.about?.takeIf { it.isNotBlank() }?.let { T(it, size = if (LocalTv.current) 16.sp else 15.sp, color = Mute, lines = if (LocalTv.current) 5 else 2) }
@@ -96,7 +101,7 @@ private fun GroupItem(m: Model, g: String, active: Boolean, modifier: Modifier =
     Press({ if (locked) m.pinAsk = onClick else onClick() }, modifier.heightIn(min = 46.dp), base = if (active) Raised else Color.Transparent, active = active) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (locked) Glyph(Icons.Lock, 17.dp)
-            T(g, bold = active, lines = 2, color = if (active) LocalInk.current else LocalInk.current.copy(alpha = 0.8f))
+            T(if (g == ALL || g == FAVORITES || g == RECENT) tr(g) else g, bold = active, lines = 2, color = if (active) LocalInk.current else LocalInk.current.copy(alpha = 0.8f))
         }
     }
 }
@@ -106,24 +111,25 @@ fun GroupChips(m: Model, groups: List<String>, selected: String, sort: Sort, onS
     LazyRow(Modifier.weight(1f).focusRestorer(), contentPadding = PaddingValues(12.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         items(groups) { g -> GroupItem(m, g, g == selected) { onPick(g) } }
     }
+    if (RECENT !in groups) IconPress(Icons.Download, tr("Downloads")) { m.openDownloads = true }
     SortButton(sort, onSort, live = RECENT in groups)
 }
 
 @Composable
 private fun SortButton(sort: Sort, onSort: (Sort) -> Unit, live: Boolean) {
     var open by remember { mutableStateOf(false) }
-    IconPress(Icons.Sort, "Sort", Modifier.padding(end = 6.dp)) { open = true }
-    val names = mapOf(Sort.PROVIDER to "Provider's order", Sort.NAME to "A to Z", Sort.NEWEST to "Newest first", Sort.RATING to "Best rated first")
-    if (open) ChoiceDialog("Sort", names.filterKeys { !live || it == Sort.PROVIDER || it == Sort.NAME }.map { (k, v) -> Choice(v, k == sort) { onSort(k) } }) { open = false }
+    IconPress(Icons.Sort, tr("Sort"), Modifier.padding(end = 6.dp)) { open = true }
+    val names = mapOf(Sort.PROVIDER to tr("Provider's order"), Sort.NAME to tr("A to Z"), Sort.NEWEST to tr("Newest first"), Sort.RATING to tr("Best rated first"))
+    if (open) ChoiceDialog(tr("Sort"), names.filterKeys { !live || it == Sort.PROVIDER || it == Sort.NAME }.map { (k, v) -> Choice(v, k == sort) { onSort(k) } }) { open = false }
 }
 
 @Composable
 private fun ChannelList(m: Model, list: List<Item>, modifier: Modifier) {
     if (list.isEmpty()) {
         when (m.group) {
-            FAVORITES -> Empty("No favorites yet", "Hold a channel, or press the star while it plays, to keep it here.", modifier)
-            RECENT -> Empty("Nothing watched yet", "Channels you watch show up here.", modifier)
-            else -> Empty(if (m.busy.isBlank()) "No live channels" else "One moment", if (m.busy.isBlank()) "This playlist has no live channels to show." else m.busy, modifier)
+            FAVORITES -> Empty(tr("No favorites yet"), tr("Hold a channel, or press the star while it plays, to keep it here."), modifier)
+            RECENT -> Empty(tr("Nothing watched yet"), tr("Channels you watch show up here."), modifier)
+            else -> Empty(if (m.busy.isBlank()) tr("No live channels") else tr("One moment"), if (m.busy.isBlank()) tr("This playlist has no live channels to show.") else m.busy, modifier)
         }
         return
     }
@@ -172,15 +178,14 @@ fun GuideScreen(m: Model, wide: Boolean) {
     val first = remember { FocusRequester() }
     if (LocalTv.current) LaunchedEffect(Unit) { delay(150); runCatching { first.requestFocus() } }
 
-    Column(Modifier.fillMaxSize()) {
+    LeftToRight { Column(Modifier.fillMaxSize()) {
         GroupChips(m, listOf(ALL, FAVORITES, RECENT) + m.groups, m.group, m.user.sortLive, { by -> m.change { it.copy(sortLive = by) } }) { m.group = it }
         if (m.guide.isEmpty()) {
             Empty(
-                if (m.busy.isBlank()) "No TV guide" else "One moment",
-                if (m.busy.isBlank()) "This playlist did not come with a guide. You can give the address of an XMLTV guide when you add a playlist." else m.busy,
+                if (m.busy.isBlank()) tr("No TV guide") else tr("One moment"),
+                if (m.busy.isBlank()) tr("This playlist did not come with a guide. You can give the address of an XMLTV guide when you add a playlist.") else m.busy,
             )
-            return
-        }
+        } else {
         val nowX = with(LocalDensity.current) { (PerMinute * ((m.now - start) / MINUTE).toInt()).toPx() }
         Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
             T(clock(m.now), Modifier.width(name).padding(start = 14.dp), bold = true)
@@ -200,20 +205,42 @@ fun GuideScreen(m: Model, wide: Boolean) {
                 }
             }
         }
-    }
+        }
+    } }
     detail?.let { (c, p) ->
         Dialog({ detail = null }) {
             Column(Modifier.widthIn(max = 460.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(10.dp)) {
                 T(p.title, size = 22.sp, bold = true)
-                T("${c.name}, ${clock(p.start)} to ${clock(p.end)}", color = Mute)
+                T(tr("%1\$s, %2\$s to %3\$s", c.name, clock(p.start), clock(p.end)), color = Mute)
                 if (p.about.isNotBlank()) T(p.about, lines = 9)
                 val ok = remember { FocusRequester() }
                 LaunchedEffect(Unit) { runCatching { ok.requestFocus() } }
                 val on = m.now in p.start until p.end
-                Action(if (on) "Watch now" else "Go to channel", Icons.Play, Modifier.focusRequester(ok), main = true) { detail = null; m.play(c, list); m.full = m.playback.item?.id == c.id }
-                if (c.archiveDays > 0) Action("Past programmes", Icons.Replay) { detail = null; m.openArchive = c }
+                Action(if (on) tr("Watch now") else tr("Go to channel"), Icons.Play, Modifier.focusRequester(ok), main = true) { detail = null; m.play(c, list); m.full = m.playback.item?.id == c.id }
+                if (p.start > m.now + MINUTE) RemindButton(m, c, p) { detail = null }
+                if (c.archiveDays > 0) Action(tr("Past programmes"), Icons.Replay) { detail = null; m.openArchive = c }
             }
         }
+    }
+}
+
+@Composable
+private fun RemindButton(m: Model, c: Item, p: Programme, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val tv = LocalTv.current
+    val set = m.user.reminder(c, p) != null
+    fun toggle() {
+        m.toggleReminder(c, p)
+        if (!set) m.notice = when {
+            tv -> tr("The reminder shows just before the start, if the app is open then.")
+            canNotify(context) -> tr("You will be reminded just before the start.")
+            else -> tr("Notifications are off for this app, so the reminder only shows while it is open.")
+        }
+        onDone()
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { toggle() }
+    Action(if (set) tr("Cancel the reminder") else tr("Remind me"), Icons.Bell) {
+        if (!set && !tv && !canNotify(context)) ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) else toggle()
     }
 }
 
@@ -243,6 +270,6 @@ private fun Slots(m: Model, c: Item, start: Long, first: FocusRequester?, onPick
         if (p == null) Box(w) else Press(
             { onPick(p) }, if (i == current && first != null) w.focusRequester(first) else w, base = if (i == current) Raised else Panel,
             pad = PaddingValues(if (minutes < 12) 4.dp else 10.dp, 4.dp), label = p.title,
-        ) { if (minutes >= 8) Column { T(p.title, size = 15.sp, bold = i == current, lines = 1); T(clock(p.start), size = 13.sp, dim = true, lines = 1) } }
+        ) { if (minutes >= 8) Column { T(p.title, size = 15.sp, bold = i == current, lines = 1); val bell = m.user.reminder(c, p) != null; Row(verticalAlignment = Alignment.CenterVertically) { if (bell) Glyph(Icons.Bell, 15.dp); T(clock(p.start), size = 13.sp, dim = true, lines = 1) } } }
     }
 }

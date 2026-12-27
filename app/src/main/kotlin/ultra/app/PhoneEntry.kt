@@ -1,0 +1,83 @@
+package ultra.app
+
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import ultra.core.Source
+import ultra.core.SourceType
+
+/**
+ * Shows a web page on the home network where a playlist can be typed on a phone, for a TV that only has a remote.
+ * The address ends in a random code, so that only someone who sees the TV can use it.
+ * [add] says what went wrong, or null.
+ */
+class PhoneEntry(private val add: (Source) -> String?) {
+    private val code = List(5) { "abcdefghjkmnpqrstuvwxyz23456789".random(random) }.joinToString("")
+    private val server = LocalServer(8899, ::answer)
+    val port get() = server.port
+    val path get() = "/$code"
+
+    fun stop() = server.stop()
+
+    private fun answer(r: Request, reply: Reply) {
+        val html = when {
+            r.path != path -> return reply.send(404, ByteArray(0), emptyMap())
+            r.method == "POST" -> {
+                val f = parseForm(r.body)
+                val problem = submit(f)
+                if (problem == null) page("<h1>${esc(tr("Playlist added"))}</h1><p>${esc(tr("It is on your TV now. You can close this page."))}</p>") else form(f, problem)
+            }
+            else -> form(emptyMap(), "")
+        }
+        reply.send(200, html.toByteArray(), mapOf("Content-Type" to "text/html; charset=utf-8", "Cache-Control" to "no-store"))
+    }
+
+    private fun submit(f: Map<String, String>): String? {
+        fun v(k: String) = f[k].orEmpty().trim()
+        val xtream = v("type") != "m3u"
+        val url = if (xtream) v("server") else v("link")
+        if (url.isBlank()) return if (xtream) tr("Enter the server URL.") else tr("Enter the playlist address.")
+        if (xtream && (v("user").isBlank() || v("pass").isBlank())) return tr("Enter the username and password from your provider.")
+        val name = v("name").ifBlank { hostOf(url) }
+        return add(if (xtream) Source("", name, SourceType.XTREAM, url, v("user"), v("pass")) else Source("", name, SourceType.M3U_URL, url, epgUrl = v("epg")))
+    }
+
+    private fun form(f: Map<String, String>, problem: String): String {
+        val m3u = f["type"] == "m3u"
+        fun field(name: String, label: String, type: String = "text") =
+            """<label>${esc(label)}<input name="$name" type="$type" value="${esc(f[name].orEmpty())}" dir="ltr" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false"></label>"""
+        fun kind(value: String, label: String, on: Boolean) = """<label class="kind"><input type="radio" name="type" value="$value" ${if (on) "checked" else ""}>${esc(label)}</label>"""
+        return page(
+            """<h1>${esc(tr("Add a playlist"))}</h1>
+${if (problem.isBlank()) "" else """<p class="problem" role="alert">${esc(problem)}</p>"""}
+<form method="post" onsubmit="var b=document.getElementById('go');b.disabled=true;b.textContent=b.dataset.wait">
+<div class="kinds">${kind("xtream", "Xtream Codes", !m3u)}${kind("m3u", tr("M3U link"), m3u)}</div>
+<div class="xtream">${field("server", tr("Server URL, such as http://example.com:8080"), "url")}${field("user", tr("Username"))}${field("pass", tr("Password"))}</div>
+<div class="m3u">${field("link", tr("Playlist address"))}${field("epg", tr("TV guide address, XMLTV (optional)"))}</div>
+${field("name", tr("Name (optional)"))}
+<button id="go" data-wait="${esc(tr("Reading the playlist"))}">${esc(tr("Add playlist"))}</button></form>""",
+        )
+    }
+
+    private fun page(body: String) = """<!DOCTYPE html><html lang="${Words.code}" dir="${if (Words.rtl) "rtl" else "ltr"}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Iptv Ultra</title><style>
+body{margin:0;background:#17181a;color:#f4f4f0;font:17px/1.4 system-ui,sans-serif}main{max-width:480px;margin:auto;padding:24px 20px 60px}
+.bars{height:10px;background:linear-gradient(90deg,#e3c62b 0 16.6%,#27b9c2 0 33.3%,#3dae55 0 50%,#c646be 0 66.6%,#e0453a 0 83.3%,#4467db 0)}
+h1{font-size:28px;margin:0 0 18px}label{display:block;color:#a9aba8;font-size:15px;margin:14px 0}
+input:not([type=radio]){box-sizing:border-box;width:100%;margin-top:6px;padding:14px;font-size:17px;color:#f4f4f0;background:#232527;border:2px solid #323538;border-radius:6px}
+input:focus-visible,button:focus-visible{outline:2px solid #f4f4f0}.kinds{display:flex;gap:18px}.kind{color:#f4f4f0;font-size:17px;padding:8px 0}
+.problem{color:#e3c62b}button{width:100%;padding:15px;font-size:17px;font-weight:700;border:0;border-radius:6px;background:#f4f4f0;color:#111213;margin-top:10px}button:disabled{opacity:.5}
+form:has([value=m3u]:checked) .xtream,form:has([value=xtream]:checked) .m3u{display:none}
+</style></head><body><div class="bars"></div><main>$body</main></body></html>"""
+
+    private companion object { val random = java.security.SecureRandom().let { s -> kotlin.random.Random(s.nextLong()) } }
+}
+
+private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+fun hostOf(url: String) = url.substringAfter("://").substringBefore('/').substringBefore(':')
+
+/** The dark squares of a QR code, by row. */
+fun qr(text: String): List<BooleanArray> {
+    val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(com.google.zxing.EncodeHintType.MARGIN to 0))
+    return List(m.height) { y -> BooleanArray(m.width) { x -> m.get(x, y) } }
+}

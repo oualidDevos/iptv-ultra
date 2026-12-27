@@ -28,10 +28,10 @@ private fun Head(name: String, group: String, poster: String, d: Details?, back:
         Column(Modifier.weight(1f), Arrangement.spacedBy(7.dp)) {
             Row {
                 IconPress(Icons.Back, back, onClick = onBack)
-                IconPress(if (favorite) Icons.StarOn else Icons.Star, if (favorite) "Remove from favorites" else "Add to favorites", onClick = onFavorite)
+                IconPress(if (favorite) Icons.StarOn else Icons.Star, if (favorite) tr("Remove from favorites") else tr("Add to favorites"), onClick = onFavorite)
             }
             T(name, size = 26.sp, bold = true, lines = 4)
-            val facts = listOfNotNull(d?.released?.take(4), d?.length, d?.rating?.takeIf { it.isNotBlank() }?.let { "Rated $it" }).filter { it.isNotBlank() }
+            val facts = listOfNotNull(d?.released?.take(4), d?.length, d?.rating?.takeIf { it.isNotBlank() }?.let { tr("Rated %s", it) }).filter { it.isNotBlank() }
             if (facts.isNotEmpty()) T(facts.joinToString("   "))
             T(d?.genre.orEmpty().ifBlank { group }, color = Mute, lines = 3)
         }
@@ -41,8 +41,8 @@ private fun Head(name: String, group: String, poster: String, d: Details?, back:
 @Composable
 private fun About(d: Details) = Column(Modifier.widthIn(max = 720.dp), Arrangement.spacedBy(10.dp)) {
     if (d.about.isNotBlank()) T(d.about, size = 17.sp)
-    if (d.director.isNotBlank()) Fact("Director", d.director)
-    if (d.cast.isNotBlank()) Fact("Cast", d.cast)
+    if (d.director.isNotBlank()) Fact(tr("Director"), d.director)
+    if (d.cast.isNotBlank()) Fact(tr("Cast"), d.cast)
 }
 
 @Composable
@@ -61,12 +61,15 @@ fun FilmPage(m: Model, film: Item) {
     if (LocalTv.current) LaunchedEffect(film.id) { runCatching { play.requestFocus() } }
     val at = m.user.position(film.id)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { Head(film.name, film.group, film.logo, details, "Back to the list", m.user.isFavorite(film.id), { m.change { it.toggleFavorite(film.id) } }) { m.openFilm = null } }
+        item { Head(film.name, film.group, film.logo, details, tr("Back to the list"), m.user.isFavorite(film.id), { m.change { it.toggleFavorite(film.id) } }) { m.openFilm = null } }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Action(if (at != null) "Continue from ${duration(at.at)}" else "Play", Icons.Play, Modifier.focusRequester(play), main = true) { m.watch(film) }
-                    if (at != null) Action("Start over") { m.watch(film, startOver = true) }
+                    Action(if (at != null) tr("Continue from %s", duration(at.at)) else tr("Play"), Icons.Play, Modifier.focusRequester(play), main = true) { m.watch(film) }
+                    if (at != null) Action(tr("Start over")) { m.watch(film, startOver = true) }
+                    if (m.downloads.canSave(film)) m.download(film).let { d ->
+                        Action(if (d == null) tr("Download") else d.words(), if (d?.status == DownloadStatus.DONE) Icons.Check else Icons.Download) { if (d == null) m.save(film) else m.openDownloads = true }
+                    }
                 }
                 if (at != null) Progress(at.at.toFloat() / at.length)
             }
@@ -74,10 +77,10 @@ fun FilmPage(m: Model, film: Item) {
         item {
             val d = details
             when {
-                loading -> T("Loading the description", color = Mute)
+                loading -> T(tr("Loading the description"), color = Mute)
                 d != null && (d.about + d.cast + d.director).isNotBlank() -> About(d)
-                problem.isNotBlank() -> T("The description could not be loaded. $problem", color = Mute)
-                else -> T("Your provider has no description for this movie.", color = Mute)
+                problem.isNotBlank() -> T(tr("The description could not be loaded.") + " " + problem, color = Mute)
+                else -> T(tr("Your provider has no description for this movie."), color = Mute)
             }
         }
     }
@@ -92,7 +95,7 @@ fun SeriesPage(m: Model, s: Series) {
         problem = ""
         try {
             loaded = m.episodes(s)
-            if (loaded?.second.isNullOrEmpty()) problem = "The provider lists no episodes for this series."
+            if (loaded?.second.isNullOrEmpty()) problem = tr("The provider lists no episodes for this series.")
         } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = explain(e) }
     }
     val episodes = loaded?.second.orEmpty()
@@ -107,10 +110,10 @@ fun SeriesPage(m: Model, s: Series) {
     if (LocalTv.current && next != null) LaunchedEffect(s.id) { runCatching { play.requestFocus() } }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Head(s.name, s.group, s.poster, loaded?.first, "Back to all series", m.user.isFavorite(s.id), { m.change { it.toggleFavorite(s.id) } }) { m.openSeries = null } }
+        item { Head(s.name, s.group, s.poster, loaded?.first, tr("Back to all series"), m.user.isFavorite(s.id), { m.change { it.toggleFavorite(s.id) } }) { m.openSeries = null } }
         if (next != null) item {
             Action(
-                (if (seen != null) "Continue" else "Play") + " season ${next.season}, episode ${next.number}", Icons.Play,
+                tr(if (seen != null) "Continue season %1\$s, episode %2\$s" else "Play season %1\$s, episode %2\$s", next.season, next.number), Icons.Play,
                 Modifier.padding(vertical = 8.dp).focusRequester(play), main = true,
             ) { m.watch(next.item, all) }
         }
@@ -119,16 +122,17 @@ fun SeriesPage(m: Model, s: Series) {
         if (seasons.size > 1) item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(seasons) { n ->
-                    Press({ picked = n }, Modifier.heightIn(min = 46.dp), base = if (n == season) Raised else Color.Transparent, active = n == season) { T("Season $n", bold = n == season) }
+                    Press({ picked = n }, Modifier.heightIn(min = 46.dp), base = if (n == season) Raised else Color.Transparent, active = n == season) { T(tr("Season %s", n), bold = n == season) }
                 }
             }
         }
         if (episodes.isEmpty()) item {
-            if (problem.isBlank()) T("Loading episodes", color = Mute, modifier = Modifier.padding(vertical = 8.dp))
-            else Empty("No episodes", problem) { Action("Try again", Icons.Refresh) { tries++ } }
+            if (problem.isBlank()) T(tr("Loading episodes"), color = Mute, modifier = Modifier.padding(vertical = 8.dp))
+            else Empty(tr("No episodes"), problem) { Action(tr("Try again"), Icons.Refresh) { tries++ } }
         }
         items(episodes.filter { it.season == season }, key = { it.item.id }) { e ->
-            Press({ m.watch(e.item, all) }, Modifier.fillMaxWidth(), base = Panel, pad = PaddingValues(12.dp, 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+            Press({ m.watch(e.item, all) }, Modifier.weight(1f), base = Panel, pad = PaddingValues(12.dp, 12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     T("${e.number}", Modifier.widthIn(min = 28.dp), 20.sp, bold = true)
                     Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
@@ -139,6 +143,13 @@ fun SeriesPage(m: Model, s: Series) {
                     }
                     Glyph(Icons.Play, 18.dp)
                 }
+            }
+            if (m.downloads.canSave(e.item)) m.download(e.item).let { d ->
+                if (d?.status == DownloadStatus.RUNNING) Press({ m.openDownloads = true }, Modifier.size(52.dp), pad = PaddingValues(0.dp), align = Alignment.Center, label = d.words()) { T("${d.percent}%", size = 14.sp, bold = true) }
+                else IconPress(if (d?.status == DownloadStatus.DONE) Icons.Check else Icons.Download, d?.words() ?: tr("Download"), size = 52.dp) {
+                    if (d == null) m.save(e.item, tr("%1\$s, season %2\$s, episode %3\$s", s.name, e.season, e.number)) else m.openDownloads = true
+                }
+            }
             }
         }
     }
@@ -153,7 +164,6 @@ suspend fun aboutPlaying(m: Model, item: Item): Pair<String, String> = when (ite
     }.orEmpty()
 }
 
-private val day = java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM")
 
 /** Past programmes of one channel, by day. */
 @Composable
@@ -171,17 +181,17 @@ fun ArchivePage(m: Model, channel: Item) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconPress(Icons.Back, "Back", if (list.isNullOrEmpty()) Modifier.focusRequester(first) else Modifier) { m.openArchive = null }
-                Column(Modifier.padding(start = 8.dp)) { T(channel.name, size = 22.sp, bold = true, lines = 1); T("Past programmes", color = Mute) }
+                IconPress(Icons.Back, tr("Back"), if (list.isNullOrEmpty()) Modifier.focusRequester(first) else Modifier) { m.openArchive = null }
+                Column(Modifier.padding(start = 8.dp)) { T(channel.name, size = 22.sp, bold = true, lines = 1); T(tr("Past programmes"), color = Mute) }
             }
         }
         if (list.isNullOrEmpty()) item {
-            if (problem.isNotBlank()) Empty("Could not load past programmes", problem)
-            else if (list == null) T("Loading", Modifier.padding(12.dp), color = Mute)
-            else Empty("Nothing to replay", "The provider lists no past programmes for this channel.")
+            if (problem.isNotBlank()) Empty(tr("Could not load past programmes"), problem)
+            else if (list == null) T(tr("Loading"), Modifier.padding(12.dp), color = Mute)
+            else Empty(tr("Nothing to replay"), tr("The provider lists no past programmes for this channel."))
         }
         days.forEach { (date, items) ->
-            item { T(date.format(day), Modifier.padding(4.dp, 14.dp, 4.dp, 4.dp), 18.sp, bold = true) }
+            item { T(date.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", Words.locale)), Modifier.padding(4.dp, 14.dp, 4.dp, 4.dp), 18.sp, bold = true) }
             items(items, key = { it.item.id }) { p ->
                 Press({ m.watch(p.item, order) }, (if (p === list?.first()) Modifier.focusRequester(first) else Modifier).fillMaxWidth(), base = Panel, pad = PaddingValues(12.dp, 11.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -193,6 +203,46 @@ fun ArchivePage(m: Model, channel: Item) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+fun DownloadInfo.words(): String = when (status) {
+    DownloadStatus.WAITING -> tr("Waiting")
+    DownloadStatus.RUNNING -> tr("Downloading %s%%", percent)
+    DownloadStatus.DONE -> tr("Downloaded")
+    DownloadStatus.FAILED -> tr("Download failed")
+}
+
+/** Films and episodes kept on this device. */
+@Composable
+fun DownloadsPage(m: Model) {
+    val list = m.saved
+    val back = remember { FocusRequester() }
+    if (LocalTv.current) LaunchedEffect(Unit) { runCatching { back.requestFocus() } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item {
+            Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconPress(Icons.Back, tr("Back"), Modifier.focusRequester(back)) { m.openDownloads = false }
+                T(tr("Downloads"), Modifier.padding(start = 8.dp), 22.sp, bold = true)
+            }
+        }
+        if (list.isEmpty()) item { Empty(tr("Nothing downloaded yet"), tr("Press the download button on a movie or an episode, and watch it later without internet.")) }
+        else item { T(tr("If your provider allows one device at a time, download while you are not watching."), Modifier.padding(horizontal = 8.dp).padding(bottom = 6.dp), color = Mute) }
+        items(list, key = { it.key }) { d ->
+            val i = d.saved.item
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Press({ if (d.status == DownloadStatus.FAILED) m.save(i, d.saved.under) else m.watch(i, list.filter { it.status == DownloadStatus.DONE }.map { it.saved.item }) }, Modifier.weight(1f), base = Panel, pad = PaddingValues(12.dp, 11.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        T(i.name, bold = true, lines = 2)
+                        if (d.saved.under.isNotBlank()) T(d.saved.under, size = 15.sp, dim = true, lines = 2)
+                        val size = if (d.bytes >= 1_000_000_000) tr("%.1f GB", d.bytes / 1e9) else tr("%s MB", d.bytes / 1_000_000)
+                        T(if (d.status == DownloadStatus.FAILED) tr("Download failed. Press to try again.") else tr("%1\$s, %2\$s", d.words(), size), size = 14.sp, dim = true)
+                        if (d.status == DownloadStatus.RUNNING) Progress(d.percent / 100f)
+                    }
+                }
+                IconPress(Icons.Close, tr("Delete %s", i.name), size = 52.dp) { m.downloads.remove(d.key) }
             }
         }
     }

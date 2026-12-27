@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
@@ -36,8 +37,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,9 +69,11 @@ fun T(
     color: Color = LocalInk.current, dim: Boolean = false, lines: Int = Int.MAX_VALUE, align: TextAlign = TextAlign.Start,
 ) = BasicText(
     text, modifier,
+    // Playlists mix languages, so each text runs its own way, while all of them start on the same side.
     TextStyle(
+        textDirection = TextDirection.Content,
         color = if (dim) color.copy(alpha = 0.68f) else color, fontSize = size, lineHeight = size * 1.25f,
-        fontFamily = Sofia, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, textAlign = align,
+        fontFamily = Sofia, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, textAlign = if (align != TextAlign.Start) align else if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left,
     ),
     maxLines = lines, overflow = TextOverflow.Ellipsis,
 )
@@ -117,7 +122,7 @@ fun IconPress(icon: ImageVector, label: String, modifier: Modifier = Modifier, b
 /** The arrow with a 10 inside it. */
 @Composable
 fun Skip10(forward: Boolean, size: Dp, modifier: Modifier = Modifier, onClick: () -> Unit) =
-    Press(onClick, modifier.size(size), label = if (forward) "10 seconds forward" else "10 seconds back", pad = PaddingValues(0.dp), align = Alignment.Center) {
+    Press(onClick, modifier.size(size), label = if (forward) tr("10 seconds forward") else tr("10 seconds back"), pad = PaddingValues(0.dp), align = Alignment.Center) {
         Glyph(if (forward) Icons.Forward10 else Icons.Back10, size * 0.62f)
         T("10", Modifier.padding(top = size * 0.05f), (size.value * 0.17f).sp, bold = true)
     }
@@ -174,6 +179,10 @@ fun ChoiceDialog(title: String, choices: List<Choice>, onClose: () -> Unit) = Di
     }
 }
 
+/** For what runs from left to right in every language: player controls and the time in the guide. */
+@Composable
+fun LeftToRight(content: @Composable () -> Unit) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, content = content)
+
 @Composable
 fun Empty(title: String, text: String, modifier: Modifier = Modifier, action: @Composable () -> Unit = {}) =
     Column(modifier.fillMaxWidth().padding(24.dp), Arrangement.spacedBy(10.dp)) {
@@ -212,7 +221,7 @@ fun Field(
 }
 
 object Icons {
-    private fun line(d: String, filled: Boolean = false) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+    private fun line(d: String, filled: Boolean = false, mirror: Boolean = false) = ImageVector.Builder(autoMirror = mirror, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
         .addPath(
             addPathNodes(d), fill = if (filled) SolidColor(Color.White) else null, stroke = SolidColor(Color.White),
             strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
@@ -241,7 +250,10 @@ object Icons {
     val Subtitles = line("M3 5h18v14H3z M7 12h4 M14 12h3 M7 15.5h7")
     val Shape = line("M3 6h18v12H3z M7 12v-2.5h2.5 M17 12v2.5h-2.5")
     val Pip = line("M3 5h18v14H3z M12 12h6v4h-6z")
-    val Back = line("M15 5l-7 7 7 7")
+    val Back = line("M15 5l-7 7 7 7", mirror = true)
+    val Download = line("M12 4v11 M7 10.5l5 5 5-5 M5 20h14")
+    val Bell = line("M6 16.5v-5a6 6 0 0 1 12 0v5l1.5 1.5h-15z M10.5 21h3")
+    val Cast = line("M3 8V5h18v14h-7 M3 11.5a7.5 7.5 0 0 1 7.5 7.5 M3 15a4 4 0 0 1 4 4 M3 18.6v0.4")
     val Lock = line("M6 11h12v9H6z M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11")
     val Mic = line("M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z M5.5 11a6.5 6.5 0 0 0 13 0 M12 17.5V21")
     val Plus = line("M12 5v14 M5 12h14")

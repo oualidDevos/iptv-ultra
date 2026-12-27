@@ -3,6 +3,8 @@ package ultra.app
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -11,18 +13,25 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,11 +40,17 @@ import androidx.media3.common.C
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ultra.core.Kind
+import ultra.core.textAt
 
 private val digits = listOf(Key.Zero, Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
 
 @Composable
-fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
+fun PlayerScreen(m: Model, pip: (() -> Unit)?) = LeftToRight {
+    Player(m, pip)
+}
+
+@Composable
+private fun Player(m: Model, pip: (() -> Unit)?) {
     val p = m.playback
     val item = p.item ?: return
     val live = item.kind == Kind.LIVE
@@ -52,6 +67,8 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
     val screen = remember { FocusRequester() }
     val playButton = remember { FocusRequester() }
 
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { f -> if (f != null) m.openSubtitles(f) }
+
     if (m.pip) { Video(p, Modifier.fillMaxSize().background(Color.Black)); return }
 
     val isTv = LocalTv.current
@@ -60,7 +77,7 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
         if (controls && p.status == Status.PLAYING && choosing == null && about == null && menu.isEmpty()) { delay(5000); controls = false }
     }
     LaunchedEffect(controls) { delay(50); runCatching { (if (controls) playButton else screen).requestFocus() } }
-    LaunchedEffect(typed) { if (typed.isNotEmpty()) { delay(1500); typed.toIntOrNull()?.let { if (!m.playNumber(it)) m.notice = "There is no channel $it." }; typed = "" } }
+    LaunchedEffect(typed) { if (typed.isNotEmpty()) { delay(1500); typed.toIntOrNull()?.let { if (!m.playNumber(it)) m.notice = tr("There is no channel %s.", it) }; typed = "" } }
     LaunchedEffect(p.status) { if (p.status == Status.ERROR) controls = true }
 
     fun key(e: KeyEvent): Boolean {
@@ -104,19 +121,21 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
                 ) { controls = !controls; touched++ }
             },
     ) {
-        Video(p, Modifier.fillMaxSize(), resize, m.user.subtitleSize)
-        if (p.status == Status.LOADING) T("Loading", Modifier.align(if (controls && !isTv) Alignment.TopCenter else Alignment.Center).padding(top = if (controls && !isTv) 64.dp else 0.dp).background(Ground.copy(alpha = 0.8f), Round).padding(18.dp, 10.dp), 18.sp, bold = true)
+        Video(p, Modifier.fillMaxSize(), resize, if (m.cues.isEmpty()) m.user.subtitleSize else -1, m.user.subtitleBox)
+        p.casting.device?.let { T(tr("Playing on %s", it), Modifier.align(Alignment.TopCenter).padding(top = 110.dp), 20.sp, bold = true) }
+        if (m.cues.isNotEmpty() && !p.remote) OwnSubtitles(m, Modifier.align(Alignment.BottomCenter).padding(bottom = if (controls) 150.dp else 28.dp))
+        if (p.status == Status.LOADING) T(tr("Loading"), Modifier.align(if (controls && !isTv) Alignment.TopCenter else Alignment.Center).padding(top = if (controls && !isTv) 64.dp else 0.dp).background(Ground.copy(alpha = 0.8f), Round).padding(18.dp, 10.dp), 18.sp, bold = true)
         if (typed.isNotEmpty()) T(typed, Modifier.align(Alignment.TopEnd).padding(36.dp).background(Ground, Round).padding(20.dp, 8.dp), 40.sp, bold = true)
         if (p.status == Status.ERROR) Column(
             Modifier.align(Alignment.Center).widthIn(max = 460.dp).background(Ground, Round).padding(22.dp), Arrangement.spacedBy(14.dp),
-        ) { T(p.message, size = 18.sp); if (!controls) T("Press OK to try again.", color = Mute) }
+        ) { T(p.message, size = 18.sp); if (!controls) T(tr("Press OK to try again."), color = Mute) }
 
         if (controls) {
             Row(
                 Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.8f), Color.Transparent)))
                     .safeDrawingPadding().padding(20.dp, 14.dp, 20.dp, 40.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!isTv) IconPress(Icons.Back, "Back") { m.full = false }
+                if (!isTv) IconPress(Icons.Back, tr("Back")) { m.full = false }
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     T(if (live) "${item.number}  ${item.name}" else item.name, size = 24.sp, bold = true, lines = 1)
                     val under = m.seriesOf(item)?.name ?: item.group
@@ -124,7 +143,7 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     T(clock(m.now), size = 22.sp, bold = true)
-                    m.sleepAt?.let { T("Stops at ${clock(it)}", size = 14.sp, color = Mute) }
+                    m.sleepAt?.let { T(tr("Stops at %s", clock(it)), size = 14.sp, color = Mute) }
                 }
             }
             Column(
@@ -139,12 +158,13 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
                     if (isTv || p.status == Status.ERROR) MainButtons(m, live, 54.dp, playButton) { touched++ }
                     Spacer(Modifier.weight(1f))
                     p.tracksVersion // read, so that these appear once the tracks are known
-                    if (p.choices(C.TRACK_TYPE_AUDIO).size > 1) IconPress(Icons.Audio, "Sound track", size = 54.dp) { choosing = C.TRACK_TYPE_AUDIO }
-                    if (p.choices(C.TRACK_TYPE_TEXT).isNotEmpty()) IconPress(Icons.Subtitles, "Subtitles", size = 54.dp) { choosing = C.TRACK_TYPE_TEXT }
-                    IconPress(Icons.Info, "Description", size = 54.dp) { scope.launch { about = aboutPlaying(m, item) } }
-                    if (live) IconPress(if (m.user.isFavorite(item.id)) Icons.StarOn else Icons.Star, "Favorite", size = 54.dp) { m.change { it.toggleFavorite(item.id) }; touched++ }
-                    if (pip != null) IconPress(Icons.Pip, "Small window", size = 54.dp, onClick = pip)
-                    IconPress(Icons.More, "More", size = 54.dp) { menu = "More" }
+                    if (!p.remote && p.choices(C.TRACK_TYPE_AUDIO).size > 1) IconPress(Icons.Audio, tr("Sound track"), size = 54.dp) { choosing = C.TRACK_TYPE_AUDIO }
+                    if (!p.remote && (!live || p.choices(C.TRACK_TYPE_TEXT).isNotEmpty())) IconPress(Icons.Subtitles, tr("Subtitles"), size = 54.dp) { choosing = C.TRACK_TYPE_TEXT }
+                    IconPress(Icons.Info, tr("Description"), size = 54.dp) { scope.launch { about = aboutPlaying(m, item) } }
+                    if (live) IconPress(if (m.user.isFavorite(item.id)) Icons.StarOn else Icons.Star, tr("Favorite"), size = 54.dp) { m.change { it.toggleFavorite(item.id) }; touched++ }
+                    CastButton(p, 54.dp)
+                    if (pip != null && !p.remote) IconPress(Icons.Pip, tr("Small window"), size = 54.dp, onClick = pip)
+                    IconPress(Icons.More, tr("More"), size = 54.dp) { menu = "More" }
                 }
             }
         }
@@ -163,32 +183,88 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
             LaunchedEffect(Unit) { runCatching { close.requestFocus() } }
             Column(Modifier.widthIn(max = 560.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
                 T(title, size = 21.sp, bold = true)
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { T(text.ifBlank { "Your provider has no description for this." }) }
-                Action("Close", modifier = Modifier.focusRequester(close)) { about = null }
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { T(text.ifBlank { tr("Your provider has no description for this.") }) }
+                Action(tr("Close"), modifier = Modifier.focusRequester(close)) { about = null }
             }
         }
     }
 
     choosing?.let { type ->
         p.tracksVersion
-        val sizes = if (type == C.TRACK_TYPE_TEXT) listOf(Choice("Text size") { menu = "Text size" }) else emptyList()
-        ChoiceDialog(if (type == C.TRACK_TYPE_AUDIO) "Sound track" else "Subtitles", p.choices(type).map { c -> Choice(c.label, c.selected) { p.choose(type, c) } } + sizes) { choosing = null }
+        val more = if (type != C.TRACK_TYPE_TEXT) emptyList() else listOfNotNull(
+            if (live) null else Choice(tr("Open a subtitle file")) {
+                try { pick.launch(arrayOf("*/*")) } catch (e: android.content.ActivityNotFoundException) { m.notice = tr("This device has no file picker.") }
+            },
+            if (m.cues.isEmpty()) null else Choice(tr("Timing of the subtitle file")) { menu = "Timing" },
+            if (m.cues.isEmpty()) null else Choice(tr("Remove the subtitle file")) { m.closeSubtitles() },
+            Choice(tr("Text size")) { menu = "Text size" },
+            Choice(if (m.user.subtitleBox) tr("No dark box behind the text") else tr("Dark box behind the text")) { m.change { it.copy(subtitleBox = !it.subtitleBox) } },
+        )
+        ChoiceDialog(if (type == C.TRACK_TYPE_AUDIO) tr("Sound track") else tr("Subtitles"), p.choices(type).map { c -> Choice(c.label, c.selected) { p.choose(type, c) } } + more) { choosing = null }
     }
 
     val close = { menu = "" }
     when (menu) {
-        "More" -> ChoiceDialog("More", listOfNotNull(
-            Choice("Picture shape") { menu = "Picture shape" },
-            if (live) null else Choice("Speed") { menu = "Speed" },
-            Choice("Sleep timer") { menu = "Sleep timer" },
-            if (isTv) null else Choice("Open in another app, such as VLC") { openElsewhere(m, context) },
+        "Timing" -> TimingDialog(m, close)
+        "More" -> ChoiceDialog(tr("More"), listOfNotNull(
+            Choice(tr("Picture shape")) { menu = "Picture shape" },
+            if (live) null else Choice(tr("Speed")) { menu = "Speed" },
+            Choice(tr("Sleep timer")) { menu = "Sleep timer" },
+            if (isTv) null else Choice(tr("Open in another app, such as VLC")) { openElsewhere(m, context) },
         ), close)
         // PlayerView modes: 0 fit, 4 zoom, 3 fill
-        "Picture shape" -> ChoiceDialog(menu, listOf(0 to "Whole picture", 4 to "Fill the screen, cut the edges", 3 to "Stretch").map { (k, v) -> Choice(v, resize == k) { resize = k } }, close)
-        "Speed" -> ChoiceDialog(menu, listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).map { f -> Choice(if (f == 1f) "Normal" else "${f.toString().removeSuffix(".0")}x", p.speed == f) { p.changeSpeed(f) } }, close)
-        "Sleep timer" -> ChoiceDialog(menu, listOf(0, 15, 30, 45, 60, 90, 120).map { n -> Choice(if (n == 0) "Off" else "Stop in $n minutes", n == 0 && m.sleepAt == null) { m.sleepIn(n) } }, close)
-        "Text size" -> ChoiceDialog(menu, listOf("Small", "Normal", "Large").mapIndexed { i, v -> Choice(v, m.user.subtitleSize == i) { m.change { it.copy(subtitleSize = i) } } }, close)
+        "Picture shape" -> ChoiceDialog(tr("Picture shape"), listOf(0 to tr("Whole picture"), 4 to tr("Fill the screen, cut the edges"), 3 to tr("Stretch")).map { (k, v) -> Choice(v, resize == k) { resize = k } }, close)
+        "Speed" -> ChoiceDialog(tr("Speed"), listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).map { f -> Choice(if (f == 1f) tr("Normal") else "${f.toString().removeSuffix(".0")}x", p.speed == f) { p.changeSpeed(f) } }, close)
+        "Sleep timer" -> ChoiceDialog(tr("Sleep timer"), listOf(0, 15, 30, 45, 60, 90, 120).map { n -> Choice(if (n == 0) tr("Off") else tr("Stop in %s minutes", n), n == 0 && m.sleepAt == null) { m.sleepIn(n) } }, close)
+        "Text size" -> ChoiceDialog(tr("Text size"), listOf(tr("Small"), tr("Normal"), tr("Large")).mapIndexed { i, v -> Choice(v, m.user.subtitleSize == i) { m.change { it.copy(subtitleSize = i) } } }, close)
     }
+}
+
+/** The subtitle file the person opened, drawn over the picture. */
+@Composable
+private fun OwnSubtitles(m: Model, modifier: Modifier) {
+    var text by remember { mutableStateOf("") }
+    LaunchedEffect(m.cues) { while (true) { text = m.cues.textAt(m.playback.player.currentPosition - m.subtitleDelay); delay(100) } }
+    if (text.isBlank()) return
+    val size = (if (LocalTv.current) 26 else 20) * floatArrayOf(0.75f, 1f, 1.45f)[m.user.subtitleSize.coerceIn(0, 2)]
+    BasicText(
+        text, modifier.padding(horizontal = 24.dp).background(if (m.user.subtitleBox) Color.Black.copy(alpha = 0.75f) else Color.Transparent, Round).padding(10.dp, 4.dp),
+        TextStyle(Color.White, size.sp, FontWeight.Bold, fontFamily = Sofia, textAlign = TextAlign.Center, textDirection = TextDirection.Content, lineHeight = (size * 1.25f).sp, shadow = Shadow(Color.Black, Offset(0f, 1f), 7f)),
+    )
+}
+
+@Composable
+private fun TimingDialog(m: Model, onClose: () -> Unit) = Dialog(onClose) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    val s = m.subtitleDelay / 1000f
+    Column(Modifier.widthIn(max = 420.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
+        T(tr("Timing of the subtitle file"), size = 20.sp, bold = true)
+        T(if (s == 0f) tr("As in the file") else if (s > 0) tr("%s seconds later", s) else tr("%s seconds earlier", -s))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Action(tr("Earlier"), modifier = Modifier.focusRequester(first)) { m.shiftSubtitles(-500) }
+            Action(tr("Later")) { m.shiftSubtitles(500) }
+            Action(tr("Close"), main = true, onClick = onClose)
+        }
+    }
+}
+
+/** Only there when this device can cast. */
+@Composable
+fun CastButton(p: Playback, size: Dp = 48.dp) {
+    val cast = p.casting
+    if (LocalTv.current || !cast.available) return
+    var open by remember { mutableStateOf(false) }
+    IconPress(Icons.Cast, "Chromecast", base = if (cast.device != null) OnAir else Color.Transparent, size = size) { open = true }
+    if (!open) return
+    if (cast.device != null) return ChoiceDialog(tr("Playing on %s", cast.device), listOf(Choice(tr("Stop casting")) { cast.disconnect() })) { open = false }
+    DisposableEffect(Unit) { cast.look(); onDispose { cast.stopLooking() } }
+    if (cast.routes.isEmpty()) Dialog({ open = false }) {
+        Column(Modifier.widthIn(max = 420.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(10.dp)) {
+            T(tr("Looking for a Chromecast"), size = 20.sp, bold = true)
+            T(tr("It has to be on, and on the same Wi-Fi as this phone."), color = Mute)
+        }
+    } else ChoiceDialog(tr("Play on"), cast.routes.map { route -> Choice(route.name) { cast.connect(route) } }) { open = false }
 }
 
 /** Hands the stream to another player, and stops here, since many accounts allow one stream at a time. */
@@ -197,7 +273,7 @@ private fun openElsewhere(m: Model, context: android.content.Context) {
     val name = m.playback.item?.name
     val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(address), "video/*").putExtra("title", name)
     m.playback.stop(); m.full = false
-    try { context.startActivity(Intent.createChooser(view, name)) } catch (e: android.content.ActivityNotFoundException) { m.notice = "No other video app is installed." }
+    try { context.startActivity(Intent.createChooser(view, name)) } catch (e: android.content.ActivityNotFoundException) { m.notice = tr("No other video app is installed.") }
 }
 
 @Composable
@@ -210,14 +286,14 @@ private fun MainButtons(m: Model, live: Boolean, size: Dp, play: FocusRequester,
     @Composable fun step(icon: ImageVector, label: String, by: Int) = Box(Modifier.size(size)) {
         if (live || m.canStep(by)) IconPress(icon, label, size = size, glyph = glyph) { if (live) m.zap(by) else m.step(by); onUse() }
     }
-    step(Icons.Previous, if (live) "Previous channel" else "Previous", -1)
+    step(Icons.Previous, if (live) tr("Previous channel") else tr("Previous"), -1)
     if (!live && !error) Skip10(false, size) { p.seekBy(-10_000); onUse() }
     IconPress(
-        if (error) Icons.Refresh else if (on) Icons.Pause else Icons.Play, if (error) "Try again" else if (on) "Pause" else "Play",
+        if (error) Icons.Refresh else if (on) Icons.Pause else Icons.Play, if (error) tr("Try again") else if (on) tr("Pause") else tr("Play"),
         Modifier.focusRequester(play), Raised.copy(alpha = 0.85f), size, glyph,
     ) { p.toggle(); onUse() }
     if (!live && !error) Skip10(true, size) { p.seekBy(10_000); onUse() }
-    step(Icons.Next, if (live) "Next channel" else "Next", 1)
+    step(Icons.Next, if (live) tr("Next channel") else tr("Next"), 1)
 }
 
 @Composable
@@ -227,7 +303,7 @@ fun NowNext(m: Model, item: ultra.core.Item, modifier: Modifier = Modifier) = Co
     if (on != null) {
         Row(verticalAlignment = Alignment.Bottom) {
             T(on.title, Modifier.weight(1f), 20.sp, bold = true, lines = 2)
-            T("${clock(on.start)} to ${clock(on.end)}", Modifier.padding(start = 12.dp), 15.sp, color = Mute)
+            T(tr("%1\$s to %2\$s", clock(on.start), clock(on.end)), Modifier.padding(start = 12.dp), 15.sp, color = Mute)
         }
         Progress((m.now - on.start).toFloat() / (on.end - on.start))
     }

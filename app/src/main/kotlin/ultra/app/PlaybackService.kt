@@ -12,7 +12,9 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        session = MediaSession.Builder(this, (application as UltraApp).playback.player).setSessionActivity(open).build()
+        val playback = (application as UltraApp).playback
+        session = MediaSession.Builder(this, playback.player).setSessionActivity(open).build()
+        playback.onPlayer = { session?.player = it }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
@@ -23,6 +25,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        (application as UltraApp).playback.onPlayer = {}
         session?.release()
         session = null
         super.onDestroy()

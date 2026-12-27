@@ -19,7 +19,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import ultra.core.*
 
-const val USER_AGENT = "IptvUltra/0.5 (Android) ExoPlayer"
+const val USER_AGENT = "IptvUltra/0.6 (Android) ExoPlayer"
 
 class HttpException(val code: Int) : IOException("HTTP $code")
 
@@ -39,10 +39,31 @@ class Store(private val context: Context) {
     fun guide(id: String): Guide? = read("$id.guide.json", guideType)
     fun guideAge(id: String): Long = System.currentTimeMillis() - File(dir, "$id.guide.json").lastModified()
 
-    fun delete(id: String) = listOf("library.json", "guide.json", "m3u").forEach { File(dir, "$id.$it").delete() }
+    fun delete(id: String) = listOf("library.json", "guide.json", "m3u").forEach { File(dir, "$id.$it").delete() }.also { File(dir, "subtitles/$id").deleteRecursively() }
+
+    private fun subtitleFile(source: String, item: String) = File(dir, "subtitles/$source/${item.hashCode()}")
+
+    /** Reads a subtitle file of the person, and keeps it for the next time this film is watched. */
+    fun importSubtitles(source: String, item: String, uri: Uri): List<Cue> {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytesCompat(MAX_SUBTITLES) } ?: throw IOException(tr("The file could not be opened."))
+        val cues = Subtitles.parse(Subtitles.decode(bytes))
+        if (cues.isEmpty()) throw IOException(tr("There are no subtitles in that file. Choose an SRT, VTT or ASS file."))
+        subtitleFile(source, item).apply { parentFile?.mkdirs() }.writeBytes(bytes)
+        return cues
+    }
+
+    fun subtitles(source: String, item: String): List<Cue> = subtitleFile(source, item).takeIf { it.exists() }?.let { Subtitles.parse(Subtitles.decode(it.readBytes())) }.orEmpty()
+    fun removeSubtitles(source: String, item: String) { subtitleFile(source, item).delete() }
+
+    private fun InputStream.readNBytesCompat(max: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val part = ByteArray(8192)
+        while (true) { val n = read(part); if (n < 0) break; out.write(part, 0, n); if (out.size() > max) throw IOException(tr("That file is too large for subtitles.")) }
+        return out.toByteArray()
+    }
 
     fun importFile(id: String, uri: Uri) {
-        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("The file could not be opened.")
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException(tr("The file could not be opened."))
         input.use { i -> File(dir, "$id.m3u").outputStream().use { i.copyTo(it) } }
     }
 
@@ -55,7 +76,7 @@ class Store(private val context: Context) {
             SourceType.M3U_FILE -> File(dir, "${s.id}.m3u").inputStream().use { M3u.parse(Xmltv.unzip(it).bufferedReader(), "", now) }
             SourceType.TEST -> context.assets.open("test.m3u").use { M3u.parse(it.bufferedReader(), "", now) }
         }
-        if (lib.isEmpty && s.type != SourceType.XTREAM) throw IOException("No channels were found there. Check that the address leads to an M3U playlist.")
+        if (lib.isEmpty && s.type != SourceType.XTREAM) throw IOException(tr("No channels were found there. Check that the address leads to an M3U playlist."))
         if (s.type != SourceType.XTREAM) save(s, lib)
         return lib
     }
@@ -103,7 +124,7 @@ class Store(private val context: Context) {
     private fun <T> open(url: String, use: (InputStream) -> T): T {
         val request = try {
             Request.Builder().url(url.trim()).header("User-Agent", USER_AGENT).build()
-        } catch (e: IllegalArgumentException) { throw IOException("That address is not valid. It should start with http:// or https://") }
+        } catch (e: IllegalArgumentException) { throw IOException(tr("That address is not valid. It should start with http:// or https://")) }
         http.newCall(request).execute().use { r ->
             if (!r.isSuccessful) throw HttpException(r.code)
             return use(r.body.byteStream())
@@ -121,22 +142,22 @@ class Store(private val context: Context) {
         catch (e: Throwable) { f.failWrite(out); throw e }
     }
 
-    companion object { const val HOUR = 3_600_000L }
+    companion object { const val HOUR = 3_600_000L; private const val MAX_SUBTITLES = 5_000_000 }
 }
 
 fun explain(e: Throwable): String = when (e) {
-    is LoginException -> e.message!!
+    is LoginException -> tr(e.template, if (e.detail == tr("expired")) tr("expired") else e.detail)
     is HttpException -> when (e.code) {
-        401, 403 -> "The server refused access (${e.code}). Check the login, or whether the subscription is still active."
-        404 -> "Nothing was found at that address (404)."
-        in 500..599 -> "The server has a problem right now (${e.code}). Try again later."
-        else -> "The server answered with an error (${e.code})."
+        401, 403 -> tr("The server refused access (%s). Check the login, or whether the subscription is still active.", e.code)
+        404 -> tr("Nothing was found at that address (404).")
+        in 500..599 -> tr("The server has a problem right now (%s). Try again later.", e.code)
+        else -> tr("The server answered with an error (%s).", e.code)
     }
-    is java.net.UnknownHostException -> "The server was not found. Check the address and your internet connection."
-    is java.net.SocketTimeoutException -> "The server took too long to answer."
-    is java.net.ConnectException -> "Could not connect to the server. Check the address and port."
-    is OutOfMemoryError -> "This playlist is too large for this device."
-    is org.xml.sax.SAXException -> "The TV guide could not be read."
-    is kotlinx.serialization.SerializationException -> "The server sent something unexpected."
-    else -> e.message ?: "Something went wrong."
+    is java.net.UnknownHostException -> tr("The server was not found. Check the address and your internet connection.")
+    is java.net.SocketTimeoutException -> tr("The server took too long to answer.")
+    is java.net.ConnectException -> tr("Could not connect to the server. Check the address and port.")
+    is OutOfMemoryError -> tr("This playlist is too large for this device.")
+    is org.xml.sax.SAXException -> tr("The TV guide could not be read.")
+    is kotlinx.serialization.SerializationException -> tr("The server sent something unexpected.")
+    else -> e.message?.let { tr(it) } ?: tr("Something went wrong.")
 }

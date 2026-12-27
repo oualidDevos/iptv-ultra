@@ -6,12 +6,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,7 +30,7 @@ const val RECENT = "Recent"
 private data class Rules(val source: String?, val locked: Set<String>, val hidden: Set<String>, val sorts: List<Sort>)
 
 /** Everything the screens show. It belongs to the app, so it survives rotation. */
-class Model(private val store: Store, val playback: Playback, private val scope: CoroutineScope) {
+class Model(private val store: Store, val playback: Playback, val downloads: Downloads, private val alarms: Reminders, private val scope: CoroutineScope) {
     var user by mutableStateOf(UserState()); private set
     var library by mutableStateOf(Library()); private set
     var guide by mutableStateOf<Guide>(emptyMap()); private set
@@ -44,6 +46,11 @@ class Model(private val store: Store, val playback: Playback, private val scope:
     var openSeries by mutableStateOf<Series?>(null)
     /** The channel whose past programmes are on screen. */
     var openArchive by mutableStateOf<Item?>(null)
+    var openDownloads by mutableStateOf(false)
+    /** The reminder that is due while the app is on screen. */
+    var due by mutableStateOf<Reminder?>(null)
+    /** Subtitles the person opened from a file, for what is playing. */
+    var cues by mutableStateOf(emptyList<Cue>()); private set
     var openFilm by mutableStateOf<Item?>(null)
     /** Where the remote's focus goes back to when a film or series page closes. */
     var lastOpened by mutableStateOf("")
@@ -87,14 +94,21 @@ class Model(private val store: Store, val playback: Playback, private val scope:
     init {
         playback.onPosition = { item, at, length -> change { it.remember(item, at, length, System.currentTimeMillis()) } }
         playback.onEnd = { if (it.kind == Kind.EPISODE && canStep(1)) step(1) }
+        playback.offline = { downloads.offline(user.key(it.id)) }
+        playback.languages = { user.audioLanguage to user.subtitleLanguage }
+        playback.onLanguage = { type, l -> change { if (type == androidx.media3.common.C.TRACK_TYPE_TEXT) it.copy(subtitleLanguage = l) else it.copy(audioLanguage = l) } }
+        scope.launch { snapshotFlow { playback.item?.id }.collectLatest { loadSubtitles() } }
         scope.launch {
             user = withContext(Dispatchers.IO) { store.user() }
+            Words.use(user.language)
             loadSource()
             ready = true
             if (user.startWithLastChannel && playback.item == null) channels(RECENT).firstOrNull()?.let { play(it, live) }
         }
         scope.launch { while (true) { delay(20_000); now = System.currentTimeMillis() } }
     }
+
+    fun go(t: Tab) { openDownloads = false; openArchive = null; openFilm = null; openSeries = null; tab = t }
 
     fun allowed(i: Item) = unlocked || !user.isLocked(i.group)
 
@@ -112,6 +126,65 @@ class Model(private val store: Store, val playback: Playback, private val scope:
         scope.launch(Dispatchers.IO) { saving.withLock { runCatching { store.save(user) } } }
     }
 
+    fun setLanguage(code: String) { change { it.copy(language = code) }; Words.use(code) }
+
+    // Downloads
+
+    fun download(item: Item): DownloadInfo? = downloads.all[user.key(item.id)]
+    /** Those of this playlist, without what is locked. */
+    val saved by derivedStateOf { downloads.all.values.filter { it.key.startsWith("${user.source?.id}/") && allowed(it.saved.item) }.sortedBy { it.saved.under + it.saved.item.name } }
+    fun save(item: Item, under: String = "") = downloads.add(user.key(item.id), item, under)
+
+    // Reminders
+
+    fun toggleReminder(item: Item, p: Programme) {
+        val r = Reminder(user.source?.id.orEmpty(), item, p)
+        val on = user.reminder(item, p) == null
+        if (on) alarms.set(r) else alarms.cancel(r)
+        change { u -> u.copy(reminders = u.reminders.filter { it.id != r.id && it.programme.end > now } + if (on) listOf(r) else emptyList()) }
+    }
+
+    fun watchReminder(id: String) {
+        scope.launch {
+            while (!ready) delay(50)
+            val r = user.reminders.firstOrNull { it.id == id } ?: return@launch
+            due = null
+            useSource(r.source)
+            watch(r.item, live)
+        }
+    }
+
+    // Subtitle files
+
+    private suspend fun loadSubtitles() {
+        cues = emptyList()
+        val i = playback.item?.takeIf { it.kind != Kind.LIVE } ?: return
+        val s = user.source?.id ?: return
+        cues = withContext(Dispatchers.IO) { runCatching { store.subtitles(s, i.id) }.getOrDefault(emptyList()) }
+    }
+
+    fun openSubtitles(uri: Uri) {
+        val i = playback.item ?: return
+        val s = user.source?.id ?: return
+        scope.launch {
+            try {
+                val list = withContext(Dispatchers.IO) { store.importSubtitles(s, i.id, uri) }
+                change { it.copy(subtitleDelays = it.subtitleDelays - it.key(i.id)) }
+                if (playback.item?.id == i.id) cues = list
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { notice = explain(e) }
+        }
+    }
+
+    fun closeSubtitles() {
+        val i = playback.item ?: return
+        val s = user.source?.id ?: return
+        cues = emptyList()
+        scope.launch(Dispatchers.IO) { store.removeSubtitles(s, i.id) }
+    }
+
+    val subtitleDelay get() = playback.item?.let { user.subtitleDelays[user.key(it.id)] } ?: 0L
+    fun shiftSubtitles(ms: Long) { playback.item?.let { i -> change { u -> u.copy(subtitleDelays = u.subtitleDelays + (u.key(i.id) to subtitleDelay + ms)) } } }
+
     // Playing
 
     fun play(item: Item, from: List<Item> = emptyList(), startOver: Boolean = false) {
@@ -121,7 +194,7 @@ class Model(private val store: Store, val playback: Playback, private val scope:
             zapList.any { it.id == item.id } -> Unit
             item.kind == Kind.MOVIE -> zapList = films.filter { it.group == item.group }
             item.kind == Kind.EPISODE -> {
-                // Resumed from "Continue watching": look up its neighbours meanwhile.
+                // Resumed from tr("Continue watching"): look up its neighbours meanwhile.
                 zapList = emptyList()
                 library.series.firstOrNull { it.id == item.seriesId }?.let { s ->
                     scope.launch { runCatching { episodes(s) }.getOrNull()?.let { l -> if (playback.item?.id == item.id) zapList = l.second.map { it.item } } }
@@ -188,7 +261,7 @@ class Model(private val store: Store, val playback: Playback, private val scope:
         val s = user.source ?: return
         loading?.cancel()
         loading = scope.launch {
-            if (!quiet) busy = "Updating channels"
+            if (!quiet) busy = tr("Updating channels")
             try {
                 val lib = withContext(Dispatchers.IO) { store.fetchLibrary(s) }
                 // Films and series stay on screen while their new lists load.
@@ -203,7 +276,7 @@ class Model(private val store: Store, val playback: Playback, private val scope:
 
     private suspend fun refreshVod(s: Source) {
         if (s.type != SourceType.XTREAM) return
-        busy = "Loading movies and series"
+        busy = tr("Loading movies and series")
         try {
             val lib = library
             val full = withContext(Dispatchers.IO) { store.fetchVod(s, lib) }
@@ -212,12 +285,12 @@ class Model(private val store: Store, val playback: Playback, private val scope:
     }
 
     private suspend fun refreshGuide(s: Source) {
-        busy = "Updating the TV guide"
+        busy = tr("Updating the TV guide")
         try {
             val g = withContext(Dispatchers.IO) { store.fetchGuide(s, library) }
             if (user.source?.id == s.id) guide = g
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Throwable) { if (guide.isEmpty()) notice = "Channels are ready, but not the TV guide. " + explain(e) }
+        catch (e: Throwable) { if (guide.isEmpty()) notice = tr("Channels are ready, but not the TV guide.") + " " + explain(e) }
         finally { busy = "" }
     }
 
@@ -265,12 +338,14 @@ class Model(private val store: Store, val playback: Playback, private val scope:
     fun removeSource(id: String) {
         val current = user.source?.id == id
         if (current) { playback.stop(); loading?.cancel(); busy = "" }
+        user.reminders.filter { it.source == id }.forEach(alarms::cancel)
+        downloads.all.keys.filter { it.startsWith("$id/") }.forEach(downloads::remove)
         change { it.without(id) }
         scope.launch(Dispatchers.IO) { store.delete(id) }
         if (current) { reset(); loading = scope.launch { loadSource() } }
     }
 
-    private fun reset() { group = ALL; openSeries = null; openFilm = null; openArchive = null; full = false; zapList = emptyList(); tab = Tab.LIVE }
+    private fun reset() { group = ALL; openSeries = null; openFilm = null; openArchive = null; openDownloads = false; full = false; zapList = emptyList(); tab = Tab.LIVE }
 
     suspend fun episodes(s: Series): Pair<Details, List<Episode>> {
         if (s.remoteId.isBlank()) return Details(s.plot) to s.episodes

@@ -6,6 +6,10 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class Position(val item: Item, val at: Long, val length: Long, val seen: Long)
 
+/** A programme to be reminded of. */
+@Serializable
+data class Reminder(val source: String, val item: Item, val programme: Programme) { val id get() = "$source/${item.id}/${programme.start}" }
+
 /** What the person has set and done. Saved as one small file. */
 @Serializable
 data class UserState(
@@ -26,6 +30,15 @@ data class UserState(
     /** 0 small, 1 normal, 2 large */
     val subtitleSize: Int = 1,
     val startWithLastChannel: Boolean = false,
+    /** "fr", "ar" or "en", or empty to follow the device. */
+    val language: String = "",
+    val reminders: List<Reminder> = emptyList(),
+    /** The language chosen last, empty when none was, or [OFF]. */
+    val subtitleLanguage: String = "",
+    val audioLanguage: String = "",
+    val subtitleBox: Boolean = false,
+    /** How much later an opened subtitle file is shown, in milliseconds. */
+    val subtitleDelays: Map<String, Long> = emptyMap(),
 ) {
     val source get() = sources.firstOrNull { it.id == currentSource } ?: sources.firstOrNull()
     val hasPin get() = pinHash.isNotEmpty()
@@ -35,6 +48,8 @@ data class UserState(
     fun toggleFavorite(id: String) = key(id).let { copy(favorites = if (it in favorites) favorites - it else favorites + it) }
     fun watched(id: String) = copy(recent = (listOf(key(id)) + (recent - key(id))).take(60))
     fun isLocked(group: String) = hasPin && key(group) in lockedGroups
+
+    fun reminder(item: Item, p: Programme) = reminders.firstOrNull { it.id == Reminder(source?.id.orEmpty(), item, p).id }
 
     fun isHidden(group: String) = key(group) in hiddenGroups
 
@@ -60,12 +75,16 @@ data class UserState(
             sources = sources.filterNot { it.id == sourceId },
             currentSource = if (currentSource == sourceId) "" else currentSource,
             favorites = favorites.filterNot { it.startsWith(p) }.toSet(),
+            reminders = reminders.filterNot { it.source == sourceId },
+            subtitleDelays = subtitleDelays.filterKeys { !it.startsWith(p) },
             recent = recent.filterNot { it.startsWith(p) },
             positions = positions.filterKeys { !it.startsWith(p) },
             lockedGroups = lockedGroups.filterNot { it.startsWith(p) }.toSet(),
             hiddenGroups = hiddenGroups.filterNot { it.startsWith(p) }.toSet(),
         )
     }
+
+    companion object { const val OFF = "off" }
 
     private fun hash(pin: String, salt: String): String {
         var b = (salt + pin).toByteArray()

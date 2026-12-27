@@ -3,6 +3,7 @@ package ultra.app
 import android.app.PictureInPictureParams
 import android.app.UiModeManager
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
@@ -33,10 +34,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
+        if (!tv) model.playback.startCasting()
+        if (savedInstanceState == null) openReminder(intent)
         setContent {
             CompositionLocalProvider(LocalTv provides tv) { Root(model, if (canPip) ::startPip else null) }
             val full = model.full && model.playback.item != null
-            val playing = model.playback.status == Status.PLAYING || model.playback.status == Status.LOADING
+            val playing = !model.playback.remote && (model.playback.status == Status.PLAYING || model.playback.status == Status.LOADING)
             LaunchedEffect(full) { fullScreen(full) }
             LaunchedEffect(playing) {
                 if (playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -47,6 +50,9 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); openReminder(intent) }
+    private fun openReminder(i: Intent?) { i?.getStringExtra(EXTRA_REMINDER)?.let(model::watchReminder) }
 
     private fun fullScreen(on: Boolean) {
         if (!tv) requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -62,7 +68,7 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Android 12 and later enter by themselves.
-        if (canPip && Build.VERSION.SDK_INT < 31 && model.full && model.playback.status == Status.PLAYING) startPip()
+        if (canPip && Build.VERSION.SDK_INT < 31 && model.full && !model.playback.remote && model.playback.status == Status.PLAYING) startPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -74,16 +80,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        (application as UltraApp).visible = true
         // Being connected is what lets the service show media controls and keep playing after the app is left.
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
     }
 
     override fun onStop() {
         super.onStop()
+        (application as UltraApp).visible = false
         val p = model.playback
         p.savePosition()
         if (tv && p.item?.kind == Kind.LIVE) p.stop().also { model.full = false }
-        else if (tv || !model.user.keepPlayingInBackground) p.player.pause()
+        else if (tv || !model.user.keepPlayingInBackground && !p.remote) p.player.pause()
         controller?.let(MediaController::releaseFuture)
         controller = null
     }

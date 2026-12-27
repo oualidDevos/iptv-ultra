@@ -45,6 +45,9 @@ class ScreensTest {
         }
         return m
     }
+    /** Also lets work that was handed back to the main thread run. */
+    private fun wait(until: () -> Boolean) = rule.waitUntil(5000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); until() }
+
     private fun shot(name: String) {
         rule.waitForIdle()
         val b = rule.onRoot().captureToImage().asAndroidBitmap()
@@ -96,6 +99,48 @@ class ScreensTest {
         rule.onNodeWithContentDescription("More").performClick(); rule.onNodeWithText("Sleep timer").performClick(); rule.onNodeWithText("Stop in 30 minutes").performClick()
         rule.runOnIdle { assertNotNull(m.sleepAt); m.sleepIn(0); m.full = false }
     }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun arabicAndFrench() {
+        val m = start(false)
+        rule.runOnIdle { m.setLanguage("ar") }; shot("ar-live")
+        rule.onNodeWithText("الدليل").performClick(); shot("ar-guide")
+        rule.runOnIdle { m.openFilm = films[0] }; shot("ar-film")
+        rule.runOnIdle { m.watch(films[0], films) }; shot("ar-player")
+        rule.runOnIdle { m.full = false; m.go(Tab.SETTINGS) }; shot("ar-settings")
+        rule.runOnIdle { m.setLanguage("fr") }; shot("fr-settings")
+        rule.runOnIdle { m.openDownloads = true }; shot("fr-downloads")
+        rule.runOnIdle { m.setLanguage(""); m.go(Tab.LIVE) }
+        rule.onNodeWithText("Settings").assertExists()
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun reminderAndSubtitles() {
+        val m = start(false)
+        rule.runOnIdle { m.tab = Tab.GUIDE }
+        val next = guide.getValue("e0").first { it.start > time + 120_000 }
+        rule.onAllNodesWithContentDescription(next.title).onFirst().performScrollTo().performClick(); shot("phone-remind")
+        rule.onNodeWithText("Remind me").performClick()
+        rule.runOnIdle { if (m.user.reminders.isEmpty()) m.toggleReminder(live[0], next); m.due = m.user.reminders.single() }
+        val alarms = org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication().getSystemService(android.app.AlarmManager::class.java))
+        assertEquals(1, alarms.scheduledAlarms.size)
+        shot("phone-due")
+        rule.onNodeWithText("Watch now").performClick()
+        wait { m.playback.item?.id == "c0" }
+        rule.runOnIdle { assertNull(m.due); m.toggleReminder(live[0], next); assertTrue(m.user.reminders.isEmpty()); assertEquals(0, alarms.scheduledAlarms.size) }
+        // A subtitle file, opened while a film plays, moved, and found again the next time.
+        val file = File.createTempFile("sub", ".srt").apply { writeText("1\n00:00:00,000 --> 00:01:00,000\nBonjour à tous") }
+        rule.runOnIdle { m.watch(films[0], films) }; rule.waitForIdle()
+        rule.runOnIdle { m.openSubtitles(android.net.Uri.fromFile(file)) }
+        wait { m.cues.size == 1 || m.notice.isNotEmpty() }; assertEquals("", m.notice)
+        wait { rule.onAllNodesWithText("Bonjour à tous").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Subtitles").performClick(); shot("phone-subtitles")
+        rule.onNodeWithText("Timing of the subtitle file").performClick()
+        rule.onNodeWithText("Later").performClick(); rule.onNodeWithText("0.5 seconds later").assertExists(); shot("phone-timing")
+        rule.runOnIdle { m.play(films[1]) }; wait { m.cues.isEmpty() }
+        rule.runOnIdle { m.play(films[0]) }; wait { m.cues.size == 1 }
+        rule.runOnIdle { assertEquals(500, m.subtitleDelay); m.full = false }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvWelcome() { start(true, empty = true); shot("tv-welcome") }
 
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun phoneWelcome() { start(false, empty = true); shot("phone-welcome") }
 

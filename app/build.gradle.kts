@@ -18,9 +18,11 @@ android {
     defaultConfig {
         applicationId = "io.github.oualiddevos.iptvultra"
         minSdk = 26
-        targetSdk = 37
-        versionCode = 5
-        versionName = "0.5"
+        // Android 17 asks apps that target it for a permission to reach the home network, which casting,
+        // adding a playlist from a phone and servers at home all need. Until then it comes with INTERNET.
+        targetSdk = 36
+        versionCode = 6
+        versionName = "0.6"
     }
     signingConfigs {
         if (signing.isNotEmpty()) create("release") {
@@ -50,9 +52,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:${libs.versions.coroutines.get()}")
 
     val media3 = libs.versions.media3.get()
-    listOf("exoplayer", "exoplayer-hls", "exoplayer-dash", "exoplayer-rtsp", "session", "ui").forEach {
+    listOf("exoplayer", "exoplayer-hls", "exoplayer-dash", "exoplayer-rtsp", "session", "ui", "cast").forEach {
         implementation("androidx.media3:media3-$it:$media3")
     }
+    implementation("com.google.zxing:core:3.6.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("io.coil-kt.coil3:coil-compose:${libs.versions.coil.get()}")
     implementation("io.coil-kt.coil3:coil-network-okhttp:${libs.versions.coil.get()}")

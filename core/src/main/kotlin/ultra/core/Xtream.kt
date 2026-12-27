@@ -14,7 +14,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeToSequence
 
-class LoginException(message: String) : Exception(message)
+/** [detail] takes the place of %s in [template]; they are apart so that the text can be translated. */
+class LoginException(val template: String, val detail: String = "") : Exception(template.format(detail))
 
 /** Opens an address and hands over its body, which is closed afterwards. */
 interface Fetch { fun <T> open(url: String, use: (InputStream) -> T): T }
@@ -41,7 +42,7 @@ class Xtream(server: String, private val user: String, private val pass: String,
             ?: throw LoginException("This server did not answer like an Xtream server.")
         if (info.str("auth") == "0") throw LoginException("The username or password is wrong.")
         val status = info.str("status").ifBlank { "Active" }
-        if (!status.equals("Active", true) && !status.equals("Trial", true)) throw LoginException("The provider says this account is ${status.lowercase()}.")
+        if (!status.equals("Active", true) && !status.equals("Trial", true)) throw LoginException("The provider says this account is %s.", status.lowercase())
         return Account(status, info.str("exp_date").toLongOrNull()?.times(1000), info.str("max_connections"))
     }
 

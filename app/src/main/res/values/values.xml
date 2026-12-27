@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Iptv Ultra</string>
+    <string name="app_name" translatable="false">Iptv Ultra</string>
+    <string name="downloads">Downloads</string>
     <color name="ground">#17181A</color>
     <style name="Theme.Ultra" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ground</item>

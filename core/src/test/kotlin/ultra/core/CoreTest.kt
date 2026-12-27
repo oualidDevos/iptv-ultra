@@ -101,6 +101,18 @@ class CoreTest {
         assertEquals(Details("About F", "Drama", "X, Y", "", "2020-02-01", "7.4", "1 h 45 min", "http://b/1.jpg"), x.movie(lib.movies.single()))
     }
 
+    @Test fun readsSubtitleFiles() {
+        val srt = Subtitles.parse("\uFEFF1\r\n00:00:01,500 --> 00:00:03,000\r\n<i>Hello</i>\r\nthere\r\n\r\n2\r\n00:01:00,000 --> 00:01:02,000\r\nBye")
+        assertEquals(listOf(Cue(1500, 3000, "Hello\nthere"), Cue(60_000, 62_000, "Bye")), srt)
+        assertEquals("Hello\nthere", srt.textAt(1500)); assertEquals("", srt.textAt(3000))
+        assertEquals(listOf(Cue(61_000, 62_500, "Hi")), Subtitles.parse("WEBVTT\n\n01:01.000 --> 01:02.500 align:start\nHi\n"))
+        assertEquals(listOf(Cue(1200, 3000, "One, two\nthree")), Subtitles.parse("[Events]\nDialogue: 0,0:00:01.20,0:00:03.00,Main,,0,0,0,,{\\i1}One, two\\Nthree"))
+        val arabic = "مرحبا بك في البيت"
+        assertEquals(arabic, Subtitles.decode(arabic.toByteArray(charset("windows-1256"))))
+        assertEquals(arabic, Subtitles.decode(arabic.toByteArray()))
+        assertEquals("Ça a été", Subtitles.decode("Ça a été".toByteArray(charset("windows-1252"))))
+    }
+
     @Test fun findsPastProgrammes() {
         fun b(s: String) = java.util.Base64.getEncoder().encodeToString(s.toByteArray())
         fun row(t: String, start: Long, at: String) = """{"title":"${b(t)}","description":"${b("About $t")}","start":"$at","end":"x","start_timestamp":"$start","stop_timestamp":"${start + 1800}"}"""

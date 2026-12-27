@@ -8,6 +8,12 @@ import kotlinx.coroutines.SupervisorJob
 class UltraApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val store by lazy { Store(this) }
-    val playback by lazy { Playback(this, scope) }
-    val model by lazy { Model(store, playback, scope) }
+    val casting by lazy { Casting(this) }
+    val downloads by lazy { Downloads(this, scope) }
+    val reminders by lazy { Reminders(this) }
+    val playback by lazy { Playback(this, scope, casting) }
+    val model by lazy { Model(store, playback, downloads, reminders, scope) }
+
+    /** Whether the app is on screen. */
+    var visible = false
 }
