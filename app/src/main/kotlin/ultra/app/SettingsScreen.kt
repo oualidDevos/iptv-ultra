@@ -63,7 +63,7 @@ fun AddSource(m: Model) {
             if (welcome) T("Add the playlist from your TV provider to start watching.", size = 17.sp, color = Mute)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(SourceType.XTREAM to "Xtream Codes", SourceType.M3U_URL to "M3U link", SourceType.M3U_FILE to "File").forEachIndexed { i, (t, label) ->
-                    Press({ type = t; problem = "" }, Modifier.weight(1f).heightIn(min = 48.dp).then(if (i == 0) Modifier.focusRequester(first) else Modifier), base = if (type == t) Raised else Panel, active = type == t, align = Alignment.Center) {
+                    Press({ type = t; problem = "" }, Modifier.weight(if (i == 0) 1.5f else 1f).heightIn(min = 48.dp).then(if (i == 0) Modifier.focusRequester(first) else Modifier), base = if (type == t) Raised else Panel, active = type == t, align = Alignment.Center) {
                         T(label, bold = type == t, lines = 1)
                     }
                 }
