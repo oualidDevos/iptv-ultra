@@ -1,0 +1,215 @@
+package ultra.app
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+
+// The palette is a television test card: grey ground, white, and the colour bars.
+val Ground = Color(0xFF17181A)
+val Panel = Color(0xFF232527)
+val Raised = Color(0xFF323538)
+val Ink = Color(0xFFF4F4F0)
+val Mute = Color(0xFFA9ABA8)
+val Dark = Color(0xFF111213)
+val OnAir = Color(0xFFE0453A)
+val Bars = listOf(Color(0xFFE3C62B), Color(0xFF27B9C2), Color(0xFF3DAE55), Color(0xFFC646BE), OnAir, Color(0xFF4467DB))
+val Sofia = FontFamily(Font(R.font.sofia_regular, FontWeight.Normal), Font(R.font.sofia_bold, FontWeight.Bold))
+val Round = RoundedCornerShape(6.dp)
+
+/** Text colour of the surface around it: dark on a focused (white) surface, light elsewhere. */
+val LocalInk = compositionLocalOf { Ink }
+val LocalTv = staticCompositionLocalOf { false }
+
+@Composable
+fun T(
+    text: String, modifier: Modifier = Modifier, size: TextUnit = 16.sp, bold: Boolean = false,
+    color: Color = LocalInk.current, dim: Boolean = false, lines: Int = Int.MAX_VALUE, align: TextAlign = TextAlign.Start,
+) = BasicText(
+    text, modifier,
+    TextStyle(
+        color = if (dim) color.copy(alpha = 0.68f) else color, fontSize = size, lineHeight = size * 1.25f,
+        fontFamily = Sofia, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, textAlign = align,
+    ),
+    maxLines = lines, overflow = TextOverflow.Ellipsis,
+)
+
+/** Every button and list row. The remote's focus turns it white. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Press(
+    onClick: () -> Unit, modifier: Modifier = Modifier, shape: Shape = Round, base: Color = Color.Transparent,
+    ink: Color = Ink, active: Boolean = false, label: String? = null, onLong: (() -> Unit)? = null, onFocus: () -> Unit = {},
+    pad: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+    align: Alignment = Alignment.CenterStart, content: @Composable () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    LaunchedEffect(focused) { if (focused) onFocus() }
+    Box(
+        modifier
+            .semantics { role = Role.Button; selected = active; if (label != null) contentDescription = label }
+            .clip(shape).background(if (focused) Ink else base)
+            .combinedClickable(source, ripple(), onClick = onClick, onLongClick = onLong)
+            .padding(pad),
+        contentAlignment = align,
+    ) { CompositionLocalProvider(LocalInk provides if (focused) Dark else ink, content = content) }
+}
+
+@Composable
+private fun ripple() = LocalIndication.current
+
+@Composable
+fun Action(text: String, icon: ImageVector? = null, modifier: Modifier = Modifier, main: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) =
+    Press(
+        { if (enabled) onClick() }, modifier.heightIn(min = 48.dp), base = if (main) Ink.copy(alpha = if (enabled) 0.92f else 0.4f) else Raised,
+        ink = if (main) Dark else Ink, pad = PaddingValues(horizontal = 18.dp, vertical = 10.dp), align = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (icon != null) Glyph(icon)
+            T(text, bold = true, lines = 1)
+        }
+    }
+
+@Composable
+fun IconPress(icon: ImageVector, label: String, modifier: Modifier = Modifier, base: Color = Color.Transparent, size: Dp = 48.dp, onClick: () -> Unit) =
+    Press(onClick, modifier.size(size), base = base, label = label, pad = PaddingValues(0.dp), align = Alignment.Center) { Glyph(icon) }
+
+@Composable
+fun Glyph(icon: ImageVector, size: Dp = 24.dp, color: Color = LocalInk.current) =
+    Image(icon, null, Modifier.size(size), colorFilter = ColorFilter.tint(color))
+
+/** A channel's logo, or a flat tile with its initials when it has none or it can't be loaded. */
+@Composable
+fun Logo(name: String, url: String, modifier: Modifier = Modifier, textSize: TextUnit = 17.sp, poster: Boolean = false) {
+    var loaded by remember(url) { mutableStateOf(false) }
+    val color = Bars[(name.fold(7) { h, c -> (h * 131 + c.code) % 9973 }) % Bars.size]
+    Box(modifier.clip(RoundedCornerShape(4.dp)).background(if (loaded) Raised else color), Alignment.Center) {
+        if (!loaded) T(
+            if (poster) name else name.split(' ', '-', '.').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase() },
+            Modifier.padding(if (poster) 10.dp else 2.dp).then(if (poster) Modifier.align(Alignment.BottomStart) else Modifier),
+            textSize, bold = true, color = if (color.luminance() > 0.3f) Dark else Ink, lines = if (poster) 5 else 1,
+        )
+        if (url.isNotBlank()) AsyncImage(
+            url, null, Modifier.fillMaxSize().then(if (poster) Modifier else Modifier.padding(3.dp)),
+            onSuccess = { loaded = true }, contentScale = if (poster) ContentScale.Crop else ContentScale.Fit,
+        )
+    }
+}
+
+@Composable
+fun Progress(part: Float, modifier: Modifier = Modifier, color: Color = OnAir) =
+    Box(modifier.fillMaxWidth().height(3.dp).background(LocalInk.current.copy(alpha = 0.18f))) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(part.coerceIn(0f, 1f)).background(color))
+    }
+
+@Composable
+fun ColourBars(modifier: Modifier = Modifier, height: Dp = 6.dp) =
+    Row(modifier.height(height)) { Bars.forEach { Box(Modifier.weight(1f).fillMaxHeight().background(it)) } }
+
+@Composable
+fun Empty(title: String, text: String, modifier: Modifier = Modifier, action: @Composable () -> Unit = {}) =
+    Column(modifier.fillMaxWidth().padding(24.dp), Arrangement.spacedBy(10.dp)) {
+        T(title, size = 20.sp, bold = true)
+        T(text, color = Mute, modifier = Modifier.widthIn(max = 460.dp))
+        action()
+    }
+
+@Composable
+fun Field(
+    value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, secret: Boolean = false,
+    type: KeyboardType = KeyboardType.Text, ime: ImeAction = ImeAction.Next, onDone: () -> Unit = {},
+) {
+    val focus = LocalFocusManager.current
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    Column(modifier, Arrangement.spacedBy(6.dp)) {
+        T(label, size = 14.sp, color = Mute)
+        BasicTextField(
+            value, onChange,
+            Modifier.fillMaxWidth().semantics { contentDescription = label }.onPreviewKeyEvent { e ->
+                // A text field would otherwise keep the remote's up and down keys to itself.
+                val go = when (e.key) { Key.DirectionDown -> FocusDirection.Down; Key.DirectionUp -> FocusDirection.Up; else -> null }
+                if (go != null) { if (e.type == KeyEventType.KeyDown) focus.moveFocus(go); true } else false
+            },
+            textStyle = TextStyle(color = Ink, fontSize = 17.sp, fontFamily = Sofia), singleLine = true, interactionSource = source,
+            cursorBrush = SolidColor(Ink),
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = ime, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onDone = { onDone() }, onSearch = { onDone(); focus.moveFocus(FocusDirection.Down) }),
+            decorationBox = { inner ->
+                Box(Modifier.clip(Round).background(Panel).border(2.dp, if (focused) Ink else Raised, Round).heightIn(min = 50.dp).padding(horizontal = 14.dp), Alignment.CenterStart) { inner() }
+            },
+        )
+    }
+}
+
+object Icons {
+    private fun line(d: String, filled: Boolean = false) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+        .addPath(
+            addPathNodes(d), fill = if (filled) SolidColor(Color.White) else null, stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+        ).build()
+
+    private const val STAR = "M12 3.4l2.6 5.5 6 0.8-4.4 4.2 1.1 6L12 17l-5.3 2.9 1.1-6L3.4 9.7l6-0.8z"
+    val Tv = line("M3 5h18v12H3z M8 21h8")
+    val Guide = line("M4 5h16 M4 12h8 M16 12h4 M4 19h4 M12 19h8")
+    val Film = line("M4 4h16v16H4z M9 4v16 M15 4v16 M4 9h5 M4 15h5 M15 9h5 M15 15h5")
+    val Series = line("M7 3h14v12H7z M3 8v12h14")
+    val Search = line("M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z M15.5 15.5L21 21")
+    val Settings = line("M4 7h9 M18 7h2 M15.5 4.5v5 M4 17h3 M12 17h8 M9.5 14.5v5")
+    val Star = line(STAR)
+    val StarOn = line(STAR, true)
+    val Play = line("M7 4.5l12 7.5-12 7.5z", true)
+    val Pause = line("M8 5v14 M16 5v14")
+    val Next = line("M6 5l9 7-9 7z M18.5 5v14", true)
+    val Previous = line("M18 5l-9 7 9 7z M5.5 5v14", true)
+    val Audio = line("M4 9.5v5h4l5 4v-13l-5 4z M16.5 9a4.2 4.2 0 0 1 0 6 M19 6.5a7.8 7.8 0 0 1 0 11")
+    val Subtitles = line("M3 5h18v14H3z M7 12h4 M14 12h3 M7 15.5h7")
+    val Shape = line("M3 6h18v12H3z M7 12v-2.5h2.5 M17 12v2.5h-2.5")
+    val Pip = line("M3 5h18v14H3z M12 12h6v4h-6z")
+    val Back = line("M15 5l-7 7 7 7")
+    val Lock = line("M6 11h12v9H6z M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11")
+    val Mic = line("M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z M5.5 11a6.5 6.5 0 0 0 13 0 M12 17.5V21")
+    val Plus = line("M12 5v14 M5 12h14")
+    val Close = line("M6 6l12 12 M18 6L6 18")
+    val Refresh = line("M20 12a8 8 0 1 1-2.3-5.6 M20 3v5h-5")
+    val Full = line("M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5")
+    val Check = line("M5 12.5l4.5 4.5L19 7.5")
+}

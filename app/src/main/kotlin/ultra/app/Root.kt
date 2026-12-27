@@ -1,0 +1,142 @@
+package ultra.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.delay
+
+private val icons = mapOf(
+    Tab.LIVE to Icons.Tv, Tab.GUIDE to Icons.Guide, Tab.FILMS to Icons.Film,
+    Tab.SERIES to Icons.Series, Tab.SEARCH to Icons.Search, Tab.SETTINGS to Icons.Settings,
+)
+
+@Composable
+fun Root(m: Model, pip: (() -> Unit)?) = BoxWithConstraints(Modifier.fillMaxSize().background(Ground)) {
+    val wide = maxWidth >= 720.dp
+    val playing = m.playback.item != null
+    val input = LocalInputModeManager.current
+    // A TV has no touch screen, so something must always hold the focus.
+    if (LocalTv.current) LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
+    when {
+        !m.ready -> Unit
+        m.full && playing -> PlayerScreen(m, pip)
+        m.user.sources.isEmpty() || m.addingSource -> AddSource(m)
+        else -> {
+            BackHandler(m.openSeries != null || m.tab != Tab.LIVE) { if (m.openSeries != null) m.openSeries = null else m.tab = Tab.LIVE }
+            if (wide) Row(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Rail(m)
+                Column(Modifier.weight(1f).fillMaxHeight()) { Screen(m, true) }
+            } else Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Column(Modifier.weight(1f)) { Screen(m, false) }
+                if (m.tab != Tab.LIVE && playing) MiniPlayer(m)
+                BottomBar(m)
+            }
+        }
+    }
+    if (m.pinAsk != null) PinDialog("Enter your PIN", "This is locked.", { m.pinAsk = null }, m::answerPin)
+    if (!m.full) Notice(m, Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 24.dp else 84.dp))
+}
+
+@Composable
+private fun Screen(m: Model, wide: Boolean) = when (m.tab) {
+    Tab.LIVE -> LiveScreen(m, wide)
+    Tab.GUIDE -> GuideScreen(m, wide)
+    Tab.FILMS -> FilmsScreen(m)
+    Tab.SERIES -> SeriesScreen(m)
+    Tab.SEARCH -> SearchScreen(m)
+    Tab.SETTINGS -> SettingsScreen(m)
+}
+
+@Composable
+private fun Rail(m: Model) = Column(Modifier.width(148.dp).fillMaxHeight().background(Panel).padding(10.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(4.dp)) {
+    T("Iptv Ultra", Modifier.padding(start = 12.dp, top = 10.dp), 21.sp, bold = true)
+    ColourBars(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 14.dp).fillMaxWidth(), 5.dp)
+    Tab.entries.forEach { t ->
+        Press({ m.openSeries = null; m.tab = t }, Modifier.fillMaxWidth().height(48.dp), base = if (m.tab == t) Raised else Color.Transparent, active = m.tab == t) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Glyph(icons.getValue(t), 22.dp); T(t.label, bold = m.tab == t, lines = 1) }
+        }
+    }
+}
+
+@Composable
+private fun BottomBar(m: Model) = Column(Modifier.background(Panel)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp)) {
+        Tab.entries.forEach { t ->
+            Press({ m.openSeries = null; m.tab = t }, Modifier.weight(1f).height(54.dp), active = m.tab == t, pad = PaddingValues(0.dp), align = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val c = if (m.tab == t) LocalInk.current else Mute
+                    Glyph(icons.getValue(t), 22.dp, c)
+                    T(t.label, size = 13.sp, color = c, bold = m.tab == t, lines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayer(m: Model) = Press({ m.full = true }, Modifier.fillMaxWidth(), base = Raised, pad = PaddingValues(start = 16.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val i = m.playback.item
+        Column(Modifier.weight(1f)) {
+            T(i?.name.orEmpty(), bold = true, lines = 1)
+            i?.let { m.programme(it) }?.let { T(it.title, size = 14.sp, dim = true, lines = 1) }
+        }
+        val on = m.playback.status == Status.PLAYING
+        IconPress(if (on) Icons.Pause else Icons.Play, if (on) "Pause" else "Play") { m.playback.toggle() }
+        IconPress(Icons.Close, "Stop") { m.playback.stop() }
+    }
+}
+
+@Composable
+private fun Notice(m: Model, modifier: Modifier) {
+    val text = m.notice.ifBlank { m.busy }
+    if (text.isBlank()) return
+    LaunchedEffect(m.notice) { if (m.notice.isNotBlank()) { delay(9000); m.notice = "" } }
+    Box(modifier.padding(horizontal = 16.dp).background(Raised, Round).padding(16.dp, 12.dp)) { T(text) }
+}
+
+@Composable
+fun PinDialog(title: String, text: String, onClose: () -> Unit, onPin: (String) -> Boolean) = Dialog(onClose) {
+    var pin by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    val first = remember { FocusRequester() }
+    fun press(d: Int) {
+        if (pin.length >= 4) return
+        pin += d; wrong = false
+        if (pin.length == 4) { if (!onPin(pin)) { wrong = true; pin = "" } }
+    }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    Column(Modifier.background(Panel, Round).padding(24.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+        T(title, size = 21.sp, bold = true)
+        T(if (wrong) "That is not the right PIN. Try again." else text, color = if (wrong) Bars[0] else Mute)
+        Row(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(14.dp)) {
+            repeat(4) { Box(Modifier.size(16.dp).background(if (it < pin.length) Ink else Raised, RoundDot)) }
+        }
+        listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(-1, 0, -2)).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { d ->
+                    Press(
+                        { when (d) { -1 -> onClose(); -2 -> pin = pin.dropLast(1); else -> press(d) } },
+                        Modifier.size(76.dp, 52.dp).then(if (d == 1) Modifier.focusRequester(first) else Modifier),
+                        base = Raised, pad = PaddingValues(0.dp), align = Alignment.Center,
+                    ) { T(when (d) { -1 -> "Cancel"; -2 -> "Clear"; else -> "$d" }, size = if (d < 0) 15.sp else 20.sp, bold = true) }
+                }
+            }
+        }
+    }
+}
+
+private val RoundDot = androidx.compose.foundation.shape.CircleShape

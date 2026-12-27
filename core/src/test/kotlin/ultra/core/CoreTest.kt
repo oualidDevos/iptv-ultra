@@ -1,0 +1,119 @@
+package ultra.core
+
+import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPOutputStream
+import kotlin.test.*
+
+class CoreTest {
+    private fun m3u(s: String, base: String = "") = M3u.parse(s.trimIndent().reader().buffered(), base)
+
+    @Test fun readsAttributesCommasAndHeaders() {
+        val lib = m3u("""
+            #EXTM3U url-tvg="http://a/g.xml.gz,http://b/h.xml"
+            #EXTINF:-1 tvg-id="one.uk" tvg-logo="http://l/1.png" group-title="News, UK",News One, HD
+            #EXTVLCOPT:http-user-agent=Agent 1
+            http://h/one
+            #EXTINF:-1,Two
+            #EXTGRP:Sport
+            http://h/two.m3u8|Referer=http%3A%2F%2Fx%2F&User-Agent=Z
+            relative/three.ts
+        """, "http://base/list/p.m3u")
+        assertEquals(listOf("http://a/g.xml.gz", "http://b/h.xml"), lib.epgUrls)
+        val (a, b, c) = lib.live
+        assertEquals("News One, HD", a.name); assertEquals("News, UK", a.group); assertEquals("Agent 1", a.headers["User-Agent"])
+        assertEquals("Sport", b.group); assertEquals("http://h/two.m3u8", b.url)
+        assertEquals(mapOf("Referer" to "http://x/", "User-Agent" to "Z"), b.headers)
+        assertEquals("http://base/list/relative/three.ts", c.url); assertEquals("three.ts", c.name); assertTrue(c.headers.isEmpty())
+        assertEquals(listOf(1, 2, 3), lib.live.map { it.number })
+    }
+
+    @Test fun sortsFilmsAndEpisodes() {
+        val lib = m3u("""
+            #EXTM3U
+            #EXTINF:-1 group-title="Films",A Film (2020)
+            http://h/movie/u/p/1.mkv
+            #EXTINF:-1 group-title="Shows",My Show S01 E02
+            http://h/series/u/p/3.mp4
+            #EXTINF:-1 group-title="Shows",My Show S01E01
+            http://h/series/u/p/2.mp4
+        """)
+        assertEquals(1, lib.movies.size); assertEquals(0, lib.live.size)
+        assertEquals("My Show", lib.series.single().name)
+        assertEquals(listOf(1, 2), lib.series.single().episodes.map { it.number })
+    }
+
+    @Test fun duplicateChannelsGetDifferentIds() {
+        val lib = m3u("#EXTM3U\n#EXTINF:-1,A\nhttp://h/1\n#EXTINF:-1,A\nhttp://h/2")
+        assertEquals(2, lib.live.map { it.id }.toSet().size)
+    }
+
+    @Test fun readsGuideTimes() {
+        assertEquals(1798398000000 - 3_600_000, Xmltv.time("20261227190000 +0100"))
+        assertEquals(1798398000000, Xmltv.time("20261227190000"))
+        assertNull(Xmltv.time("soon"))
+    }
+
+    @Test fun readsZippedGuideForWantedChannelsOnly() {
+        val xml = """<?xml version="1.0"?><!DOCTYPE tv SYSTEM "xmltv.dtd"><tv>
+            <channel id="c1"><display-name>News One</display-name></channel><channel id="c2"><display-name>Other</display-name></channel>
+            <programme start="20261227190000 +0000" channel="c1"><title>A &amp; B</title><desc>x</desc></programme>
+            <programme start="20261227200000 +0000" stop="20261227210000 +0000" channel="c1"><title>C</title></programme>
+            <programme start="20261227200000 +0000" stop="20261227210000 +0000" channel="c2"><title>D</title></programme></tv>"""
+        val zip = ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(xml.toByteArray()) } }.toByteArray()
+        val t = Xmltv.time("20261227190000")!!
+        val g = Xmltv.parse(zip.inputStream(), setOf("newsone"), t - 1, t + 86_400_000)
+        assertEquals(setOf("newsone"), g.keys)
+        val list = g.forItem(Item("x", "News One", ""))
+        assertEquals("A & B", list.at(t + 60_000)?.title)
+        assertEquals("C", list.at(t + 3_600_000)?.title)
+        assertEquals("C", list.after(t)?.title)
+        assertNull(list.at(t + 7_200_000))
+    }
+
+    private val answers = mapOf(
+        "" to """{"user_info":{"auth":1,"status":"Active","exp_date":"1800000000"}}""",
+        "get_live_categories" to """[{"category_id":"5","category_name":"News"}]""",
+        "get_live_streams" to """[{"num":7,"name":"N","stream_id":12,"stream_icon":null,"category_id":5,"epg_channel_id":"n.uk"}]""",
+        "get_vod_streams" to """[{"name":"F","stream_id":"3","container_extension":"mkv"}]""",
+        "get_series" to """[{"series_id":9,"name":"S","cover":"c"}]""",
+        "get_series_info" to """{"episodes":{"1":[{"id":"88","episode_num":"2","title":"B","season":1,"info":[]},{"id":"87","episode_num":1,"title":"A","season":1}]}}""",
+    )
+    private fun xtream(a: Map<String, String> = answers) = Xtream("h:80/", "me", "p w") { url ->
+        a[Regex("action=(\\w+)").find(url)?.groupValues?.get(1).orEmpty()] ?: throw java.io.IOException("404")
+    }
+
+    @Test fun readsXtreamAccount() {
+        val x = xtream()
+        assertEquals(1800000000000, x.account().expires)
+        val lib = x.library(1)
+        assertEquals("http://h:80/live/me/p%20w/12.m3u8", lib.live.single().url)
+        assertEquals("News", lib.live.single().group); assertEquals("", lib.live.single().logo)
+        assertEquals("http://h:80/movie/me/p%20w/3.mkv", lib.movies.single().url)
+        assertEquals(listOf("A", "B"), x.episodes(lib.series.single()).map { it.item.name })
+    }
+
+    @Test fun explainsBadLogins() {
+        assertFailsWith<LoginException> { xtream(mapOf("" to """{"user_info":{"auth":0}}""")).account() }
+        assertFailsWith<LoginException> { xtream(mapOf("" to "<html>")).account() }
+        assertFailsWith<LoginException> { xtream(mapOf("" to """{"user_info":{"auth":1,"status":"Expired"}}""")).account() }
+        assertFailsWith<java.io.IOException> { xtream(emptyMap()).account() }
+    }
+
+    @Test fun splitsPastedLinks() {
+        assertEquals(Triple("http://h:80", "a", "b"), Xtream.fromLink("http://h:80/get.php?username=a&password=b&type=m3u_plus"))
+        assertNull(Xtream.fromLink("http://h/list.m3u"))
+    }
+
+    @Test fun remembersPlaybackAndPin() {
+        val film = Item("f", "F", "u", Kind.MOVIE)
+        var s = UserState(sources = listOf(Source("s", "S", SourceType.TEST)))
+        s = s.remember(film, 50_000, 100_000, 1)
+        assertEquals(50_000, s.position("f")?.at)
+        assertNull(s.remember(film, 97_000, 100_000, 2).position("f"))
+        s = s.withPin("1234", "salt").toggleFavorite("f")
+        assertTrue(s.checkPin("1234")); assertFalse(s.checkPin("1235")); assertTrue(s.isFavorite("f"))
+        s = s.copy(lockedGroups = setOf(s.key("Kids")))
+        assertTrue(s.isLocked("Kids")); assertFalse(s.withoutPin().isLocked("Kids"))
+        assertTrue(s.without("s").favorites.isEmpty())
+    }
+}

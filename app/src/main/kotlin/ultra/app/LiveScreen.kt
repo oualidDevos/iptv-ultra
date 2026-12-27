@@ -1,0 +1,236 @@
+package ultra.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.delay
+import ultra.core.*
+
+@Composable
+fun LiveScreen(m: Model, wide: Boolean) {
+    val list = m.channels(m.group)
+    if (wide) Row(Modifier.fillMaxSize()) {
+        GroupList(m, Modifier.width(176.dp).fillMaxHeight())
+        ChannelList(m, list, Modifier.weight(1f).fillMaxHeight())
+        Column(Modifier.weight(1.15f).fillMaxHeight().padding(end = 20.dp, top = 16.dp), Arrangement.spacedBy(14.dp)) {
+            Stage(m, list); StageInfo(m)
+        }
+    } else Column(Modifier.fillMaxSize()) {
+        Stage(m, list)
+        StageInfo(m, Modifier.padding(16.dp, 12.dp, 16.dp, 2.dp))
+        GroupChips(m, m.groups, m.group, true) { m.group = it }
+        ChannelList(m, list, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun Stage(m: Model, list: List<Item>) = Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
+    val p = m.playback
+    if (p.item == null) {
+        // A test card, until something plays.
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.weight(1f)) { (listOf(Ink) + Bars).forEach { Box(Modifier.weight(1f).fillMaxHeight().background(it)) } }
+            Box(Modifier.fillMaxWidth().weight(0.42f).background(Dark), Alignment.CenterStart) {
+                T(if (list.isEmpty()) "No channels here yet" else "Pick a channel to start", Modifier.padding(horizontal = 18.dp), 20.sp, bold = true)
+            }
+        }
+    } else {
+        Video(p, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().then(if (LocalTv.current) Modifier else Modifier.clickable { m.full = true })) {
+            if (p.status == Status.LOADING) T("Loading", Modifier.align(Alignment.Center).background(Ground.copy(alpha = 0.8f), Round).padding(16.dp, 8.dp), bold = true)
+            if (p.status == Status.ERROR) T(p.message, Modifier.align(Alignment.Center).padding(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun StageInfo(m: Model, modifier: Modifier = Modifier) {
+    val item = m.playback.item ?: return
+    Column(modifier, Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                T(item.name, size = 20.sp, bold = true, lines = 1)
+                if (item.group.isNotBlank()) T(item.group, size = 14.sp, color = Mute, lines = 1)
+            }
+            if (item.kind == Kind.LIVE) {
+                val fav = m.user.isFavorite(item.id)
+                IconPress(if (fav) Icons.StarOn else Icons.Star, if (fav) "Remove from favorites" else "Add to favorites") { m.change { it.toggleFavorite(item.id) } }
+            }
+            if (m.playback.status == Status.ERROR) IconPress(Icons.Refresh, "Try again") { m.playback.tryAgain() }
+            else IconPress(Icons.Full, "Full screen") { m.full = true }
+        }
+        NowNext(m, item)
+        if (LocalTv.current) m.programme(item)?.about?.takeIf { it.isNotBlank() }?.let { T(it, color = Mute, lines = 5) }
+    }
+}
+
+@Composable
+private fun GroupList(m: Model, modifier: Modifier) = LazyColumn(modifier.focusRestorer(), contentPadding = PaddingValues(8.dp, 16.dp)) {
+    items(listOf(ALL, FAVORITES, RECENT) + m.groups) { g -> GroupItem(m, g, m.group == g, Modifier.fillMaxWidth()) { m.group = g } }
+}
+
+@Composable
+private fun GroupItem(m: Model, g: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val locked = !m.unlocked && m.user.isLocked(g)
+    Press({ if (locked) m.pinAsk = onClick else onClick() }, modifier.heightIn(min = 46.dp), base = if (active) Raised else Color.Transparent, active = active) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (locked) Glyph(Icons.Lock, 17.dp)
+            T(g, bold = active, lines = 2, color = if (active) LocalInk.current else LocalInk.current.copy(alpha = 0.8f))
+        }
+    }
+}
+
+@Composable
+fun GroupChips(m: Model, groups: List<String>, selected: String, live: Boolean, onPick: (String) -> Unit) =
+    LazyRow(Modifier.fillMaxWidth().focusRestorer(), contentPadding = PaddingValues(12.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        items((if (live) listOf(ALL, FAVORITES, RECENT) else listOf(ALL)) + groups) { g -> GroupItem(m, g, g == selected) { onPick(g) } }
+    }
+
+@Composable
+private fun ChannelList(m: Model, list: List<Item>, modifier: Modifier) {
+    if (list.isEmpty()) {
+        when (m.group) {
+            FAVORITES -> Empty("No favorites yet", "Hold a channel, or press the star while it plays, to keep it here.", modifier)
+            RECENT -> Empty("Nothing watched yet", "Channels you watch show up here.", modifier)
+            else -> Empty(if (m.busy.isBlank()) "No live channels" else "One moment", if (m.busy.isBlank()) "This playlist has no live channels to show." else m.busy, modifier)
+        }
+        return
+    }
+    val state = remember(m.group) { androidx.compose.foundation.lazy.LazyListState((list.indexOfFirst { it.id == m.playback.item?.id } - 2).coerceAtLeast(0)) }
+    val first = remember { FocusRequester() }
+    val target = m.playback.item?.id?.takeIf { id -> list.any { it.id == id } } ?: list.first().id
+    if (LocalTv.current) LaunchedEffect(Unit) { delay(120); runCatching { first.requestFocus() } }
+    LazyColumn(modifier.focusRestorer(), state, contentPadding = PaddingValues(8.dp, 8.dp, 8.dp, 24.dp)) {
+        items(list, key = { it.id }) { c -> ChannelRow(m, c, if (c.id == target) Modifier.focusRequester(first) else Modifier) { m.open(c, list) } }
+    }
+}
+
+@Composable
+fun ChannelRow(m: Model, c: Item, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val playing = m.playback.item?.id == c.id
+    val on = m.programme(c)
+    Press(
+        onClick, modifier.fillMaxWidth(), base = if (playing) Raised else Color.Transparent, active = playing,
+        onLong = { m.change { it.toggleFavorite(c.id) } }, pad = PaddingValues(8.dp, 7.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Logo(c.name, c.logo, Modifier.size(58.dp, 44.dp))
+            Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                T(c.name, size = 17.sp, bold = true, lines = 1)
+                if (on != null) { T(on.title, size = 15.sp, dim = true, lines = 1); Progress((m.now - on.start).toFloat() / (on.end - on.start)) }
+            }
+            if (m.user.isFavorite(c.id)) Glyph(Icons.StarOn, 16.dp)
+            T("${c.number}", size = 14.sp, dim = true)
+        }
+    }
+}
+
+// The guide: channels down, time across.
+
+private const val MINUTE = 60_000L
+private const val SPAN = 24 * 60 // minutes shown
+private val PerMinute = 4.dp
+
+@Composable
+fun GuideScreen(m: Model, wide: Boolean) {
+    val start = remember(m.now / (30 * MINUTE)) { m.now / (30 * MINUTE) * (30 * MINUTE) - 30 * MINUTE }
+    val list = m.channels(m.group)
+    val scroll = rememberScrollState()
+    var detail by remember { mutableStateOf<Pair<Item, Programme>?>(null) }
+    val name = if (wide) 176.dp else 92.dp
+    val first = remember { FocusRequester() }
+    if (LocalTv.current) LaunchedEffect(Unit) { delay(150); runCatching { first.requestFocus() } }
+
+    Column(Modifier.fillMaxSize()) {
+        GroupChips(m, m.groups, m.group, true) { m.group = it }
+        if (m.guide.isEmpty()) {
+            Empty(
+                if (m.busy.isBlank()) "No TV guide" else "One moment",
+                if (m.busy.isBlank()) "This playlist did not come with a guide. You can give the address of an XMLTV guide when you add a playlist." else m.busy,
+            )
+            return
+        }
+        val nowX = with(LocalDensity.current) { (PerMinute * ((m.now - start) / MINUTE).toInt()).toPx() }
+        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+            T(clock(m.now), Modifier.width(name).padding(start = 14.dp), bold = true)
+            Row(Modifier.horizontalScroll(scroll)) { repeat(SPAN / 30) { i -> T(clock(start + i * 30 * MINUTE), Modifier.width(PerMinute * 30), 14.sp, color = Mute) } }
+        }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+            items(list, key = { it.id }) { c ->
+                Row(Modifier.fillMaxWidth().height(62.dp).padding(vertical = 2.dp)) {
+                    Press({ m.open(c, list) }, Modifier.width(name).fillMaxHeight().padding(start = 8.dp, end = 4.dp), base = Panel, pad = PaddingValues(10.dp, 4.dp)) {
+                        T(c.name, size = 15.sp, bold = true, lines = 2)
+                    }
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(scroll).drawWithContent {
+                            drawContent(); drawRect(OnAir, Offset(nowX, 0f), Size(2.dp.toPx(), size.height))
+                        },
+                    ) { Slots(m, c, start, if (c.id == list.first().id) first else null) { detail = c to it } }
+                }
+            }
+        }
+    }
+    detail?.let { (c, p) ->
+        Dialog({ detail = null }) {
+            Column(Modifier.widthIn(max = 460.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(10.dp)) {
+                T(p.title, size = 22.sp, bold = true)
+                T("${c.name}, ${clock(p.start)} to ${clock(p.end)}", color = Mute)
+                if (p.about.isNotBlank()) T(p.about, lines = 9)
+                val ok = remember { FocusRequester() }
+                LaunchedEffect(Unit) { runCatching { ok.requestFocus() } }
+                val on = m.now in p.start until p.end
+                Action(if (on) "Watch now" else "Go to channel", Icons.Play, Modifier.focusRequester(ok), main = true) { detail = null; m.play(c, list); m.full = m.playback.item?.id == c.id }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Slots(m: Model, c: Item, start: Long, first: FocusRequester?, onPick: (Programme) -> Unit) {
+    val end = start + SPAN * MINUTE
+    // Gaps between programmes become empty slots, so that every row keeps the same time scale.
+    val slots = remember(m.guide, c.id, start) {
+        val out = ArrayList<Pair<Programme?, Int>>()
+        var at = start
+        for (p in m.guide.forItem(c)) {
+            if (p.end <= at || p.start >= end) continue
+            val a = maxOf(p.start, at)
+            val gap = ((a - at) / MINUTE).toInt()
+            if (gap > 0) out += null to gap
+            val b = minOf(p.end, end)
+            val minutes = ((b - start) / MINUTE - (a - start) / MINUTE).toInt()
+            if (minutes > 0) out += p to minutes
+            at = b
+        }
+        if (at < end) out += null to ((end - at) / MINUTE).toInt()
+        out
+    }
+    val current = slots.indexOfFirst { (p, _) -> p != null && m.now in p.start until p.end }
+    slots.forEachIndexed { i, (p, minutes) ->
+        val w = Modifier.width(PerMinute * minutes).fillMaxHeight().padding(end = 3.dp)
+        if (p == null) Box(w) else Press(
+            { onPick(p) }, if (i == current && first != null) w.focusRequester(first) else w, base = if (i == current) Raised else Panel,
+            pad = PaddingValues(if (minutes < 12) 4.dp else 10.dp, 4.dp), label = p.title,
+        ) { if (minutes >= 8) Column { T(p.title, size = 15.sp, bold = i == current, lines = 1); T(clock(p.start), size = 13.sp, dim = true, lines = 1) } }
+    }
+}

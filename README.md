@@ -1,0 +1,36 @@
+# Iptv Ultra
+
+A personal IPTV player for Android phones and Android TV, in one app. It is a player only and comes with no channels: you add your own playlist.
+
+## What it does
+
+- Playlists: Xtream Codes login, M3U link or M3U file, several at once, with an offline copy of each
+- Live TV with number keys, channel up and down, favorites, recent channels and automatic reconnecting
+- TV guide (XMLTV, also gzipped) with now, next and a 24 hour grid
+- Movies and series that resume where you stopped
+- Sound track, subtitle and picture shape selection
+- Search by text or voice across channels, programmes, movies and series
+- PIN lock that hides groups
+- Picture in picture and background sound on phones
+- Every screen works with a TV remote
+
+## Code
+
+- `core`: reading playlists, guides and Xtream accounts, and the saved state. Plain Kotlin, no Android.
+- `app`: the player (Media3 ExoPlayer) and the screens (Jetpack Compose).
+
+## Build
+
+Needs JDK 17 or later and the Android SDK.
+
+    ./gradlew :core:test :app:testDebugUnitTest
+    ./gradlew :app:assembleRelease
+
+The screen tests save pictures of each screen to `app/build/screens`.
+
+A release build is signed when `signing.properties` exists in the project root, with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. That file and the key stay out of git. An update only installs over the app when it is signed with the same key.
+
+## Known limits
+
+- Dolby (AC-3, E-AC-3) and DTS sound play only on devices that can decode or pass them through.
+- The font is Sofia Sans, under the SIL Open Font License (`app/src/main/assets/sofia-sans-license.txt`).

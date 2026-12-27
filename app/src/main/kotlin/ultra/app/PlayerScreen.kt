@@ -1,0 +1,210 @@
+package ultra.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.media3.common.C
+import kotlinx.coroutines.delay
+import ultra.core.Kind
+
+private val digits = listOf(Key.Zero, Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
+
+@Composable
+fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
+    val p = m.playback
+    val item = p.item ?: return
+    val live = item.kind == Kind.LIVE
+    var controls by remember { mutableStateOf(true) }
+    var touched by remember { mutableIntStateOf(0) }
+    var resize by remember { mutableIntStateOf(0) }
+    var choosing by remember { mutableStateOf<Int?>(null) }
+    var typed by remember { mutableStateOf("") }
+    val screen = remember { FocusRequester() }
+    val playButton = remember { FocusRequester() }
+
+    if (m.pip) { Video(p, Modifier.fillMaxSize().background(Color.Black)); return }
+
+    val isTv = LocalTv.current
+    BackHandler { if (controls && isTv && p.status != Status.ERROR) controls = false else m.full = false }
+    LaunchedEffect(controls, touched, p.status) {
+        if (controls && p.status == Status.PLAYING && choosing == null) { delay(5000); controls = false }
+    }
+    LaunchedEffect(controls) { delay(50); runCatching { (if (controls) playButton else screen).requestFocus() } }
+    LaunchedEffect(typed) { if (typed.isNotEmpty()) { delay(1500); typed.toIntOrNull()?.let { if (!m.playNumber(it)) m.notice = "There is no channel $it." }; typed = "" } }
+    LaunchedEffect(p.status) { if (p.status == Status.ERROR) controls = true }
+
+    fun key(e: KeyEvent): Boolean {
+        if (e.type != KeyEventType.KeyDown) return false
+        touched++
+        val digit = digits.indexOf(e.key)
+        when {
+            e.key == Key.MediaPlayPause || e.key == Key.Spacebar -> { p.toggle(); controls = true }
+            e.key == Key.MediaPlay -> p.player.play()
+            e.key == Key.MediaPause -> p.player.pause()
+            e.key == Key.MediaStop -> { p.stop(); m.full = false }
+            e.key == Key.MediaFastForward && !live -> { p.seekBy(30_000); controls = true }
+            e.key == Key.MediaRewind && !live -> { p.seekBy(-30_000); controls = true }
+            live && e.key == Key.ChannelUp -> { m.zap(1); controls = true }
+            live && e.key == Key.ChannelDown -> { m.zap(-1); controls = true }
+            live && digit >= 0 -> { typed = (typed + digit).takeLast(5); controls = false }
+            controls -> return false
+            live && e.key == Key.DirectionUp -> { m.zap(1); controls = true }
+            live && e.key == Key.DirectionDown -> { m.zap(-1); controls = true }
+            !live && e.key == Key.DirectionLeft -> { p.seekBy(-10_000); controls = true }
+            !live && e.key == Key.DirectionRight -> { p.seekBy(10_000); controls = true }
+            e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.DirectionUp || e.key == Key.DirectionDown ||
+                e.key == Key.DirectionLeft || e.key == Key.DirectionRight || e.key == Key.Menu -> controls = true
+            else -> return false
+        }
+        return true
+    }
+
+    Box(
+        Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent(::key).focusRequester(screen).focusable()
+            .pointerInput(Unit) { detectTapGestures { controls = !controls; touched++ } },
+    ) {
+        Video(p, Modifier.fillMaxSize(), resize)
+        if (p.status == Status.LOADING) T("Loading", Modifier.align(Alignment.Center).background(Ground.copy(alpha = 0.8f), Round).padding(18.dp, 10.dp), 18.sp, bold = true)
+        if (typed.isNotEmpty()) T(typed, Modifier.align(Alignment.TopEnd).padding(36.dp).background(Ground, Round).padding(20.dp, 8.dp), 40.sp, bold = true)
+        if (p.status == Status.ERROR) Column(
+            Modifier.align(Alignment.Center).widthIn(max = 460.dp).background(Ground, Round).padding(22.dp), Arrangement.spacedBy(14.dp),
+        ) { T(p.message, size = 18.sp); if (!controls) T("Press OK to try again.", color = Mute) }
+
+        if (controls) {
+            Row(
+                Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.8f), Color.Transparent)))
+                    .safeDrawingPadding().padding(20.dp, 14.dp, 20.dp, 40.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!isTv) IconPress(Icons.Back, "Back") { m.full = false }
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    T(if (live) "${item.number}  ${item.name}" else item.name, size = 24.sp, bold = true, lines = 1)
+                    if (item.group.isNotBlank()) T(item.group, color = Mute, lines = 1)
+                }
+                T(clock(m.now), size = 22.sp, bold = true)
+            }
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))))
+                    .safeDrawingPadding().padding(24.dp, 48.dp, 24.dp, 18.dp),
+                Arrangement.spacedBy(12.dp),
+            ) {
+                if (live) NowNext(m, item) else SeekBar(p) { touched++ }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val on = p.status == Status.PLAYING
+                    IconPress(
+                        if (p.status == Status.ERROR) Icons.Refresh else if (on) Icons.Pause else Icons.Play,
+                        if (p.status == Status.ERROR) "Try again" else if (on) "Pause" else "Play",
+                        Modifier.focusRequester(playButton), Raised, 54.dp,
+                    ) { p.toggle(); touched++ }
+                    if (live) {
+                        IconPress(Icons.Previous, "Previous channel", size = 54.dp) { m.zap(-1); touched++ }
+                        IconPress(Icons.Next, "Next channel", size = 54.dp) { m.zap(1); touched++ }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    p.tracksVersion // read, so that these appear once the tracks are known
+                    if (p.choices(C.TRACK_TYPE_AUDIO).size > 1) IconPress(Icons.Audio, "Sound track", size = 54.dp) { choosing = C.TRACK_TYPE_AUDIO }
+                    if (p.choices(C.TRACK_TYPE_TEXT).isNotEmpty()) IconPress(Icons.Subtitles, "Subtitles", size = 54.dp) { choosing = C.TRACK_TYPE_TEXT }
+                    // PlayerView modes: 0 fit, 4 zoom, 3 fill
+                    IconPress(Icons.Shape, "Picture shape", size = 54.dp) { resize = when (resize) { 0 -> 4; 4 -> 3; else -> 0 }; touched++ }
+                    if (live) IconPress(if (m.user.isFavorite(item.id)) Icons.StarOn else Icons.Star, "Favorite", size = 54.dp) { m.change { it.toggleFavorite(item.id) }; touched++ }
+                    if (pip != null) IconPress(Icons.Pip, "Small window", size = 54.dp, onClick = pip)
+                }
+            }
+        }
+        if (m.notice.isNotBlank()) {
+            LaunchedEffect(m.notice) { delay(3000); m.notice = "" }
+            T(m.notice, Modifier.align(Alignment.Center).background(Ground, Round).padding(18.dp, 10.dp))
+        }
+    }
+
+    choosing?.let { type ->
+        val first = remember { FocusRequester() }
+        Dialog({ choosing = null }) {
+            LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+            Column(Modifier.widthIn(max = 420.dp).background(Panel, Round).padding(18.dp), Arrangement.spacedBy(10.dp)) {
+                T(if (type == C.TRACK_TYPE_AUDIO) "Sound track" else "Subtitles", size = 20.sp, bold = true)
+                p.tracksVersion
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    itemsIndexed(p.choices(type)) { i, c ->
+                        Press({ p.choose(type, c); choosing = null }, Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (i == 0) Modifier.focusRequester(first) else Modifier), active = c.selected) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                T(c.label, Modifier.weight(1f), bold = c.selected); if (c.selected) Glyph(Icons.Check)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NowNext(m: Model, item: ultra.core.Item, modifier: Modifier = Modifier) = Column(modifier, Arrangement.spacedBy(6.dp)) {
+    val on = m.programme(item)
+    val next = m.nextProgramme(item)
+    if (on != null) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            T(on.title, Modifier.weight(1f), 20.sp, bold = true, lines = 2)
+            T("${clock(on.start)} to ${clock(on.end)}", Modifier.padding(start = 12.dp), 15.sp, color = Mute)
+        }
+        Progress((m.now - on.start).toFloat() / (on.end - on.start))
+    }
+    if (next != null) T("${clock(next.start)}  ${next.title}", color = Mute, lines = 1)
+}
+
+@Composable
+private fun SeekBar(p: Playback, onUse: () -> Unit) {
+    var at by remember { mutableLongStateOf(p.player.currentPosition) }
+    var length by remember { mutableLongStateOf(0L) }
+    var drag by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(p.item?.id) { while (true) { at = p.player.currentPosition; length = p.player.duration.takeIf { it != C.TIME_UNSET } ?: 0; delay(500) } }
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val part = drag ?: if (length > 0) at.toFloat() / length else 0f
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        T(duration(if (drag != null) (part * length).toLong() else at), size = 15.sp)
+        Box(
+            Modifier.weight(1f).height(40.dp)
+                .onKeyEvent { e ->
+                    val step = when (e.key) { Key.DirectionLeft -> -10_000L; Key.DirectionRight -> 10_000L; else -> 0L }
+                    if (step == 0L) false else { if (e.type == KeyEventType.KeyDown) { p.seekBy(step); at = p.player.currentPosition; onUse() }; true }
+                }
+                .focusable(interactionSource = source)
+                .pointerInput(length) { detectTapGestures { if (length > 0) { p.player.seekTo((it.x / size.width * length).toLong()); at = p.player.currentPosition; onUse() } } }
+                .pointerInput(length) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = { drag?.let { p.player.seekTo((it * length).toLong()); at = (it * length).toLong() }; drag = null },
+                        onDragCancel = { drag = null },
+                    ) { c, _ -> if (length > 0) drag = (c.position.x / size.width).coerceIn(0f, 1f); onUse() }
+                },
+            Alignment.CenterStart,
+        ) {
+            Box(Modifier.fillMaxWidth().height(if (focused) 10.dp else 5.dp).background(Ink.copy(alpha = 0.3f), Round))
+            Box(Modifier.fillMaxWidth(part.coerceIn(0f, 1f)).height(if (focused) 10.dp else 5.dp).background(if (focused) Ink else OnAir, Round))
+        }
+        T(if (length > 0) duration(length) else "", size = 15.sp)
+    }
+}
+
+private val hours = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+fun clock(ms: Long): String = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).format(hours)
+fun duration(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
