@@ -11,6 +11,9 @@ A personal IPTV player for Android phones and Android TV, in one app. It is a pl
 - Previous, next, 10 seconds back and forward (or tap twice on a side), and the next episode by itself
 - Sound track, subtitle and picture shape selection
 - Search by text or voice across channels, programmes, movies and series
+- Catch-up: past programmes, where the provider keeps them
+- Hiding groups, favorites and sorting for channels, movies and series
+- Sleep timer, playback speed, subtitle size, opening a stream in another app
 - PIN lock that hides groups
 - Picture in picture and background sound on phones
 - Every screen works with a TV remote

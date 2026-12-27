@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,9 @@ const val ALL = "All"
 const val FAVORITES = "Favorites"
 const val RECENT = "Recent"
 
+/** The settings that decide which titles are listed, apart from the ones that change all the time while watching. */
+private data class Rules(val source: String?, val locked: Set<String>, val hidden: Set<String>, val sorts: List<Sort>)
+
 /** Everything the screens show. It belongs to the app, so it survives rotation. */
 class Model(private val store: Store, val playback: Playback, private val scope: CoroutineScope) {
     var user by mutableStateOf(UserState()); private set
@@ -38,6 +42,8 @@ class Model(private val store: Store, val playback: Playback, private val scope:
     var full by mutableStateOf(false)
     var pip by mutableStateOf(false)
     var openSeries by mutableStateOf<Series?>(null)
+    /** The channel whose past programmes are on screen. */
+    var openArchive by mutableStateOf<Item?>(null)
     var openFilm by mutableStateOf<Item?>(null)
     /** Where the remote's focus goes back to when a film or series page closes. */
     var lastOpened by mutableStateOf("")
@@ -51,13 +57,32 @@ class Model(private val store: Store, val playback: Playback, private val scope:
     private var zapList by mutableStateOf(emptyList<Item>())
     private val seriesCache = HashMap<String, Pair<Details, List<Episode>>>()
     private val filmCache = HashMap<String, Details>()
+    private val pastCache = HashMap<String, Past>()
+
+    /** When the sleep timer stops playback, or null. */
+    var sleepAt by mutableStateOf<Long?>(null); private set
+    private var sleep: Job? = null
     private val saving = Mutex()
     private var loading: Job? = null
 
-    val groups by derivedStateOf { library.live.map { it.group }.filter { it.isNotBlank() }.distinct() }
-    val live by derivedStateOf { library.live.filter(::allowed) }
-    val films by derivedStateOf { library.movies.filter(::allowed) }
-    val series by derivedStateOf { library.series.filter { unlocked || !user.isLocked(it.group) } }
+    private val rules by derivedStateOf(structuralEqualityPolicy()) {
+        user.run { Rules(source?.id, if (hasPin && !unlocked) lockedGroups else emptySet(), hiddenGroups, listOf(sortLive, sortMovies, sortSeries)) }
+    }
+    private fun Rules.lists(group: String) = "$source/$group".let { it !in locked && it !in hidden }
+
+    val groups by derivedStateOf { val r = rules; library.live.map { it.group }.filter { it.isNotBlank() && "${r.source}/$it" !in r.hidden }.distinct() }
+    val filmGroups by derivedStateOf { val r = rules; library.movies.map { it.group }.filter { it.isNotBlank() && "${r.source}/$it" !in r.hidden }.distinct() }
+    val seriesGroups by derivedStateOf { val r = rules; library.series.map { it.group }.filter { it.isNotBlank() && "${r.source}/$it" !in r.hidden }.distinct() }
+    val live by derivedStateOf { val r = rules; library.live.filter { r.lists(it.group) }.sorted(r.sorts[0], { it.name }, { it.added }, { it.rating }) }
+    val films by derivedStateOf { val r = rules; library.movies.filter { r.lists(it.group) }.sorted(r.sorts[1], { it.name }, { it.added }, { it.rating }) }
+    val series by derivedStateOf { val r = rules; library.series.filter { r.lists(it.group) }.sorted(r.sorts[2], { it.name }, { it.added }, { it.rating }) }
+
+    private fun <T> List<T>.sorted(by: Sort, name: (T) -> String, added: (T) -> Long, rating: (T) -> Float) = when (by) {
+        Sort.PROVIDER -> this
+        Sort.NAME -> sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, name))
+        Sort.NEWEST -> sortedByDescending(added)
+        Sort.RATING -> sortedByDescending(rating)
+    }
 
     init {
         playback.onPosition = { item, at, length -> change { it.remember(item, at, length, System.currentTimeMillis()) } }
@@ -66,6 +91,7 @@ class Model(private val store: Store, val playback: Playback, private val scope:
             user = withContext(Dispatchers.IO) { store.user() }
             loadSource()
             ready = true
+            if (user.startWithLastChannel && playback.item == null) channels(RECENT).firstOrNull()?.let { play(it, live) }
         }
         scope.launch { while (true) { delay(20_000); now = System.currentTimeMillis() } }
     }
@@ -244,7 +270,7 @@ class Model(private val store: Store, val playback: Playback, private val scope:
         if (current) { reset(); loading = scope.launch { loadSource() } }
     }
 
-    private fun reset() { group = ALL; openSeries = null; openFilm = null; full = false; zapList = emptyList(); tab = Tab.LIVE }
+    private fun reset() { group = ALL; openSeries = null; openFilm = null; openArchive = null; full = false; zapList = emptyList(); tab = Tab.LIVE }
 
     suspend fun episodes(s: Series): Pair<Details, List<Episode>> {
         if (s.remoteId.isBlank()) return Details(s.plot) to s.episodes
@@ -253,8 +279,28 @@ class Model(private val store: Store, val playback: Playback, private val scope:
         return seriesCache[key] ?: withContext(Dispatchers.IO) { store.series(source, s) }.also { if (it.second.isNotEmpty()) seriesCache[key] = it }
     }
 
+    suspend fun archive(channel: Item): List<Past> {
+        val source = user.source ?: return emptyList()
+        return withContext(Dispatchers.IO) { store.archive(source, channel) }.also { l -> l.forEach { pastCache[it.item.id] = it } }
+    }
+
+    /** Null for playlists that are not an account. */
+    suspend fun account() = user.source?.takeIf { it.type == SourceType.XTREAM }?.let { s -> withContext(Dispatchers.IO) { store.account(s) } }
+
+    fun sleepIn(minutes: Int) {
+        sleep?.cancel()
+        sleepAt = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else null
+        sleep = if (minutes > 0) scope.launch { delay(minutes * 60_000L); sleepAt = null; playback.stop(); full = false } else null
+    }
+
+    fun toggleHidden(groups: List<String>, hide: Boolean) = change { u ->
+        val keys = groups.map(u::key).toSet()
+        u.copy(hiddenGroups = if (hide) u.hiddenGroups + keys else u.hiddenGroups - keys)
+    }
+
     /** Null when the playlist has no way of telling, which is so for M3U. */
     suspend fun details(film: Item): Details? {
+        if (film.id.startsWith("xc|")) return Details(pastCache[film.id]?.programme?.about.orEmpty())
         val source = user.source?.takeIf { it.type == SourceType.XTREAM } ?: return null
         val key = "${source.id}/${film.id}"
         return filmCache[key] ?: withContext(Dispatchers.IO) { store.movie(source, film) }.also { filmCache[key] = it }

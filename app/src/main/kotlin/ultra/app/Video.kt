@@ -10,7 +10,7 @@ import androidx.media3.ui.PlayerView
 /** The picture and its subtitles. The controls around it are the app's own. */
 @OptIn(UnstableApi::class)
 @Composable
-fun Video(p: Playback, modifier: Modifier = Modifier, resize: Int = 0) = AndroidView(
+fun Video(p: Playback, modifier: Modifier = Modifier, resize: Int = 0, subtitles: Int = 1) = AndroidView(
     factory = { c ->
         PlayerView(c).apply {
             useController = false
@@ -21,6 +21,6 @@ fun Video(p: Playback, modifier: Modifier = Modifier, resize: Int = 0) = Android
         }
     },
     modifier = modifier,
-    update = { it.resizeMode = resize },
+    update = { it.resizeMode = resize; it.subtitleView?.setFractionalTextSize(0.0533f * floatArrayOf(0.75f, 1f, 1.45f)[subtitles.coerceIn(0, 2)]) },
     onRelease = { it.player = null },
 )

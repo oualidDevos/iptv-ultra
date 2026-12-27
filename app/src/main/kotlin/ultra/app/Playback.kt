@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -91,10 +92,18 @@ class Playback(private val context: Context, private val scope: CoroutineScope) 
         scope.launch { while (true) { delay(10_000); if (player.isPlaying) savePosition() } }
     }
 
+    /** The address that is playing, for opening it in another app. */
+    val address get() = attempts.getOrNull(attempt)?.url
+
+    var speed by mutableFloatStateOf(1f); private set
+    fun changeSpeed(to: Float) { speed = to; player.setPlaybackSpeed(to) }
+
     fun play(next: Item, from: Long = 0) {
         savePosition()
         retry?.cancel()
         item = next
+        // A chosen speed stays for the next episode, but makes no sense on live TV.
+        if (next.kind == Kind.LIVE && speed != 1f) changeSpeed(1f)
         message = ""
         attempts = buildList {
             add(Attempt(next.url, null))

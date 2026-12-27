@@ -38,7 +38,7 @@ fun LiveScreen(m: Model, wide: Boolean) {
     } else Column(Modifier.fillMaxSize()) {
         Stage(m, list)
         StageInfo(m, Modifier.padding(16.dp, 12.dp, 16.dp, 2.dp))
-        GroupChips(m, m.groups, m.group, true) { m.group = it }
+        GroupChips(m, listOf(ALL, FAVORITES, RECENT) + m.groups, m.group, m.user.sortLive, { by -> m.change { it.copy(sortLive = by) } }) { m.group = it }
         ChannelList(m, list, Modifier.weight(1f))
     }
 }
@@ -55,7 +55,7 @@ private fun Stage(m: Model, list: List<Item>) = Box(Modifier.fillMaxWidth().aspe
             }
         }
     } else {
-        Video(p, Modifier.fillMaxSize())
+        Video(p, Modifier.fillMaxSize(), subtitles = m.user.subtitleSize)
         Box(Modifier.fillMaxSize().then(if (LocalTv.current) Modifier else Modifier.clickable { m.full = true })) {
             if (p.status == Status.LOADING) T("Loading", Modifier.align(Alignment.Center).background(Ground.copy(alpha = 0.8f), Round).padding(16.dp, 8.dp), bold = true)
             if (p.status == Status.ERROR) T(p.message, Modifier.align(Alignment.Center).padding(20.dp))
@@ -76,6 +76,7 @@ private fun StageInfo(m: Model, modifier: Modifier = Modifier) {
                 val fav = m.user.isFavorite(item.id)
                 IconPress(if (fav) Icons.StarOn else Icons.Star, if (fav) "Remove from favorites" else "Add to favorites") { m.change { it.toggleFavorite(item.id) } }
             }
+            if (item.archiveDays > 0) IconPress(Icons.Replay, "Past programmes") { m.openArchive = item }
             if (m.playback.status == Status.ERROR) IconPress(Icons.Refresh, "Try again") { m.playback.tryAgain() }
             else IconPress(Icons.Full, "Full screen") { m.full = true }
         }
@@ -101,10 +102,20 @@ private fun GroupItem(m: Model, g: String, active: Boolean, modifier: Modifier =
 }
 
 @Composable
-fun GroupChips(m: Model, groups: List<String>, selected: String, live: Boolean, onPick: (String) -> Unit) =
-    LazyRow(Modifier.fillMaxWidth().focusRestorer(), contentPadding = PaddingValues(12.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        items((if (live) listOf(ALL, FAVORITES, RECENT) else listOf(ALL)) + groups) { g -> GroupItem(m, g, g == selected) { onPick(g) } }
+fun GroupChips(m: Model, groups: List<String>, selected: String, sort: Sort, onSort: (Sort) -> Unit, onPick: (String) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    LazyRow(Modifier.weight(1f).focusRestorer(), contentPadding = PaddingValues(12.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        items(groups) { g -> GroupItem(m, g, g == selected) { onPick(g) } }
     }
+    SortButton(sort, onSort, live = RECENT in groups)
+}
+
+@Composable
+private fun SortButton(sort: Sort, onSort: (Sort) -> Unit, live: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    IconPress(Icons.Sort, "Sort", Modifier.padding(end = 6.dp)) { open = true }
+    val names = mapOf(Sort.PROVIDER to "Provider's order", Sort.NAME to "A to Z", Sort.NEWEST to "Newest first", Sort.RATING to "Best rated first")
+    if (open) ChoiceDialog("Sort", names.filterKeys { !live || it == Sort.PROVIDER || it == Sort.NAME }.map { (k, v) -> Choice(v, k == sort) { onSort(k) } }) { open = false }
+}
 
 @Composable
 private fun ChannelList(m: Model, list: List<Item>, modifier: Modifier) {
@@ -162,7 +173,7 @@ fun GuideScreen(m: Model, wide: Boolean) {
     if (LocalTv.current) LaunchedEffect(Unit) { delay(150); runCatching { first.requestFocus() } }
 
     Column(Modifier.fillMaxSize()) {
-        GroupChips(m, m.groups, m.group, true) { m.group = it }
+        GroupChips(m, listOf(ALL, FAVORITES, RECENT) + m.groups, m.group, m.user.sortLive, { by -> m.change { it.copy(sortLive = by) } }) { m.group = it }
         if (m.guide.isEmpty()) {
             Empty(
                 if (m.busy.isBlank()) "No TV guide" else "One moment",
@@ -200,6 +211,7 @@ fun GuideScreen(m: Model, wide: Boolean) {
                 LaunchedEffect(Unit) { runCatching { ok.requestFocus() } }
                 val on = m.now in p.start until p.end
                 Action(if (on) "Watch now" else "Go to channel", Icons.Play, Modifier.focusRequester(ok), main = true) { detail = null; m.play(c, list); m.full = m.playback.item?.id == c.id }
+                if (c.archiveDays > 0) Action("Past programmes", Icons.Replay) { detail = null; m.openArchive = c }
             }
         }
     }

@@ -74,6 +74,29 @@ class ScreensTest {
         rule.onNodeWithText("Settings").performClick(); shot("phone-settings")
     }
 
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun organise() {
+        val m = start(false)
+        rule.onNodeWithText("Settings").performClick()
+        rule.onNodeWithText("Choose groups").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("spo")
+        rule.onNodeWithText("Hide these 1").performClick()
+        rule.runOnIdle { assertEquals(listOf("News", "Family"), m.groups); assertTrue(m.live.none { it.group == "Sport" }) }
+        rule.onNode(hasSetTextAction()).performTextReplacement(""); shot("phone-groups")
+        rule.onNodeWithText("Movies").performClick()
+        rule.onNodeWithContentDescription("Sort").performClick(); shot("phone-sort")
+        rule.onNodeWithText("A to Z").performClick()
+        rule.runOnIdle { assertEquals("A Winter in Fès", m.films.first().name) }
+        rule.onNodeWithContentDescription("Low Tide").performTouchInput { longClick() }
+        rule.onNodeWithText("Favorites").performClick()
+        rule.onNodeWithContentDescription("Low Tide").performClick()
+        rule.onNodeWithText("Play").performClick()
+        rule.onNodeWithContentDescription("More").performClick(); shot("phone-more")
+        rule.onNodeWithText("Speed").performClick(); rule.onNodeWithText("1.5x").performClick()
+        rule.runOnIdle { assertEquals(1.5f, m.playback.player.playbackParameters.speed) }
+        rule.onNodeWithContentDescription("More").performClick(); rule.onNodeWithText("Sleep timer").performClick(); rule.onNodeWithText("Stop in 30 minutes").performClick()
+        rule.runOnIdle { assertNotNull(m.sleepAt); m.sleepIn(0); m.full = false }
+    }
+
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun phoneWelcome() { start(false, empty = true); shot("phone-welcome") }
 
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun pinHidesGroups() {

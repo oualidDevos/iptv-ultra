@@ -38,15 +38,15 @@ fun Root(m: Model, pip: (() -> Unit)?) = BoxWithConstraints(Modifier.fillMaxSize
         m.full && playing -> PlayerScreen(m, pip)
         m.user.sources.isEmpty() || m.addingSource -> AddSource(m)
         else -> {
-            BackHandler(m.openFilm != null || m.openSeries != null || m.tab != Tab.LIVE) {
-                if (m.openFilm != null) m.openFilm = null else if (m.openSeries != null) m.openSeries = null else m.tab = Tab.LIVE
+            BackHandler(m.openArchive != null || m.openFilm != null || m.openSeries != null || m.tab != Tab.LIVE) {
+                if (m.openArchive != null) m.openArchive = null else if (m.openFilm != null) m.openFilm = null else if (m.openSeries != null) m.openSeries = null else m.tab = Tab.LIVE
             }
             if (wide) Row(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Rail(m)
                 Column(Modifier.weight(1f).fillMaxHeight()) { Screen(m, true, kept) }
             } else Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Column(Modifier.weight(1f)) { Screen(m, false, kept) }
-                if (m.tab != Tab.LIVE && playing) MiniPlayer(m)
+                if ((m.tab != Tab.LIVE || m.openArchive != null) && playing) MiniPlayer(m)
                 BottomBar(m)
             }
         }
@@ -60,7 +60,9 @@ private fun Screen(m: Model, wide: Boolean, kept: SaveableStateHolder) {
     val film = m.openFilm
     val series = m.openSeries
     // Lists keep their place and group while a page or the player is open.
-    if (film != null) FilmPage(m, film)
+    val archive = m.openArchive
+    if (archive != null) ArchivePage(m, archive)
+    else if (film != null) FilmPage(m, film)
     else if (series != null) SeriesPage(m, series)
     else kept.SaveableStateProvider("${m.user.source?.id}/${m.tab}") { TabScreen(m, wide) }
 }
@@ -80,7 +82,7 @@ private fun Rail(m: Model) = Column(Modifier.width(148.dp).fillMaxHeight().backg
     T("Iptv Ultra", Modifier.padding(start = 12.dp, top = 10.dp), 21.sp, bold = true)
     ColourBars(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 14.dp).fillMaxWidth(), 5.dp)
     Tab.entries.forEach { t ->
-        Press({ m.openFilm = null; m.openSeries = null; m.tab = t }, Modifier.fillMaxWidth().height(48.dp), base = if (m.tab == t) Raised else Color.Transparent, active = m.tab == t) {
+        Press({ m.openArchive = null; m.openFilm = null; m.openSeries = null; m.tab = t }, Modifier.fillMaxWidth().height(48.dp), base = if (m.tab == t) Raised else Color.Transparent, active = m.tab == t) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Glyph(icons.getValue(t), 22.dp); T(t.label, bold = m.tab == t, lines = 1) }
         }
     }
@@ -90,7 +92,7 @@ private fun Rail(m: Model) = Column(Modifier.width(148.dp).fillMaxHeight().backg
 private fun BottomBar(m: Model) = Column(Modifier.background(Panel)) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp)) {
         Tab.entries.forEach { t ->
-            Press({ m.openFilm = null; m.openSeries = null; m.tab = t }, Modifier.weight(1f).height(54.dp), active = m.tab == t, pad = PaddingValues(0.dp), align = Alignment.Center) {
+            Press({ m.openArchive = null; m.openFilm = null; m.openSeries = null; m.tab = t }, Modifier.weight(1f).height(54.dp), active = m.tab == t, pad = PaddingValues(0.dp), align = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     val c = if (m.tab == t) LocalInk.current else Mute
                     Glyph(icons.getValue(t), 22.dp, c)

@@ -55,6 +55,7 @@ class Xtream(server: String, private val user: String, private val pass: String,
                 "xl|$id", o.str("name"), "$base/live/$path/$id.m3u8", Kind.LIVE, groups[o.str("category_id")].orEmpty(),
                 o.str("stream_icon"), o.str("num").toIntOrNull() ?: n, o.str("epg_channel_id"),
                 fallbackUrl = "$base/live/$path/$id.ts",
+                archiveDays = if (o.str("tv_archive") == "1") o.str("tv_archive_duration").toIntOrNull() ?: 1 else 0,
             )
         }.distinctBy { it.id }
     }
@@ -66,6 +67,7 @@ class Xtream(server: String, private val user: String, private val pass: String,
             Item(
                 "xm|$id", o.str("name"), "$base/movie/$path/$id.${o.str("container_extension").ifBlank { "mp4" }}",
                 Kind.MOVIE, groups[o.str("category_id")].orEmpty(), o.str("stream_icon"),
+                added = o.str("added").toLongOrNull() ?: 0, rating = o.str("rating").toFloatOrNull() ?: 0f,
             )
         }.distinctBy { it.id }
     }
@@ -74,9 +76,36 @@ class Xtream(server: String, private val user: String, private val pass: String,
         val groups = categories("get_series_categories")
         return items("get_series", groups.keys) { o ->
             val id = o.str("series_id").ifBlank { return@items null }
-            Series("xs|$id", o.str("name"), groups[o.str("category_id")].orEmpty(), o.str("cover"), o.str("plot").take(400), remoteId = id)
+            Series("xs|$id", o.str("name"), groups[o.str("category_id")].orEmpty(), o.str("cover"), o.str("plot").take(400), remoteId = id,
+                added = o.str("last_modified").toLongOrNull() ?: 0, rating = o.str("rating").toFloatOrNull() ?: 0f)
         }.distinctBy { it.id }
     }
+
+    /** Past programmes of a channel, the newest first. Times in the address are the server's own local times. */
+    fun archive(channel: Item, now: Long): List<Past> {
+        val id = channel.id.substringAfter('|')
+        val root = json.parseToJsonElement(text("$base/player_api.php?$auth&action=get_simple_data_table&stream_id=${enc(id)}")) as? JsonObject
+        val oldest = now - channel.archiveDays * 86_400_000L
+        return (root?.get("epg_listings") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { o ->
+            val start = o.str("start_timestamp").toLongOrNull()?.times(1000) ?: return@mapNotNull null
+            val end = o.str("stop_timestamp").toLongOrNull()?.times(1000) ?: return@mapNotNull null
+            val local = Regex("""(\d{4}-\d\d-\d\d) (\d\d):(\d\d)""").find(o.str("start"))?.destructured ?: return@mapNotNull null
+            if (end > now || start < oldest || end <= start) return@mapNotNull null
+            val (day, h, m) = local
+            val minutes = (end - start) / 60_000
+            val title = plain(o.str("title")).ifBlank { channel.name }
+            Past(
+                Programme(start, end, title, plain(o.str("description"))),
+                Item(
+                    "xc|$id|$start", title, "$base/timeshift/$path/$minutes/$day:$h-$m/$id.ts", Kind.MOVIE, channel.name, channel.logo,
+                    fallbackUrl = "$base/streaming/timeshift.php?$auth&stream=${enc(id)}&start=$day:$h-$m&duration=$minutes",
+                ),
+            )
+        }.distinctBy { it.item.id }.sortedByDescending { it.programme.start }
+    }
+
+    /** Titles in this list are Base64. */
+    private fun plain(s: String) = runCatching { String(java.util.Base64.getMimeDecoder().decode(s), Charsets.UTF_8).trim() }.getOrDefault(s)
 
     fun movie(item: Item): Details {
         val root = json.parseToJsonElement(text("$base/player_api.php?$auth&action=get_vod_info&vod_id=${enc(item.id.substringAfter('|'))}"))

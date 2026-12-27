@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -95,9 +97,14 @@ fun AddSource(m: Model) {
 @Composable
 fun SettingsScreen(m: Model) {
     var newPin by remember { mutableStateOf(false) }
+    var managing by remember { mutableStateOf(false) }
+    var account by remember { mutableStateOf<Account?>(null) }
+    LaunchedEffect(m.user.source?.id) { account = null; account = runCatching { m.account() }.getOrNull() }
     var removing by remember { mutableStateOf<Source?>(null) }
     /** With a PIN set, changing the locks needs it. */
     fun guarded(then: () -> Unit) { if (m.user.hasPin && !m.unlocked) m.pinAsk = then else then() }
+
+    if (managing) return ManageGroups(m) { managing = false }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Column(Modifier.widthIn(max = 720.dp).padding(16.dp, 18.dp, 16.dp, 32.dp), Arrangement.spacedBy(10.dp)) {
@@ -108,7 +115,11 @@ fun SettingsScreen(m: Model) {
                     Press({ guarded { m.useSource(s.id) } }, Modifier.weight(1f).heightIn(min = 60.dp), base = if (on) Raised else Panel, active = on) {
                         Column {
                             T(s.name, bold = true, lines = 1)
-                            T(if (on) "${m.library.live.size} channels, ${m.library.movies.size} movies, ${m.library.series.size} series" else "Tap to use", size = 14.sp, dim = true, lines = 1)
+                            T(if (on) "${m.library.live.size} channels, ${m.library.movies.size} movies, ${m.library.series.size} series" else "Tap to use", size = 14.sp, dim = true, lines = 2)
+                            if (on) account?.let { a ->
+                                val until = a.expires?.let { "Active until " + java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(date) } ?: "Active, no end date"
+                                T(until + if (a.maxConnections == "1") ", 1 device at a time" else if (a.maxConnections.isNotBlank() && a.maxConnections != "0") ", ${a.maxConnections} devices at a time" else "", size = 14.sp, dim = true)
+                            }
                         }
                     }
                     if (on) IconPress(Icons.Refresh, "Update ${s.name}", base = Panel, size = 60.dp) { m.refresh() }
@@ -122,42 +133,74 @@ fun SettingsScreen(m: Model) {
             }
             Action("Add a playlist", Icons.Plus) { guarded { m.addingSource = true } }
 
+            T("Groups", Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            T("Hide the countries and categories you never watch, or lock them with your PIN.", color = Mute)
+            Action("Choose groups") { guarded { managing = true } }
+
             T("PIN lock", Modifier.padding(top = 18.dp), 22.sp, bold = true)
             if (!m.user.hasPin) {
-                T("Set a PIN to hide groups of channels, movies or series.", color = Mute)
+                T("Set a PIN to lock groups of channels, movies or series.", color = Mute)
                 Action("Set a PIN", Icons.Lock) { newPin = true }
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (m.unlocked) Action("Lock now", Icons.Lock) { m.lock() }
                     Action("Remove PIN") { guarded { m.change { it.withoutPin() } } }
                 }
-                if (!m.unlocked) Action("Choose locked groups") { guarded { } }
-                else {
-                    T("Locked groups stay hidden until the PIN is entered.", color = Mute)
-                    val groups = remember(m.library) { (m.library.live + m.library.movies).map { it.group }.plus(m.library.series.map { it.group }).filter { it.isNotBlank() }.distinct() }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        groups.take(300).forEach { g ->
-                            val on = m.user.isLocked(g)
-                            Press({ m.toggleLock(g) }, Modifier.heightIn(min = 46.dp), base = if (on) Raised else Panel, active = on) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { if (on) Glyph(Icons.Lock, 17.dp); T(g, bold = on, lines = 1) }
-                            }
-                        }
-                    }
-                }
+                T("Locked groups stay hidden until the PIN is entered. Pick them under Choose groups.", color = Mute)
             }
 
-            if (!LocalTv.current) {
-                T("Playback", Modifier.padding(top = 18.dp), 22.sp, bold = true)
-                val on = m.user.keepPlayingInBackground
-                Press({ m.change { it.copy(keepPlayingInBackground = !on) } }, Modifier.fillMaxWidth().heightIn(min = 60.dp), base = Panel, active = on) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { T("Keep playing in the background", bold = true); T("Sound goes on when the screen is off", size = 14.sp, dim = true) }
-                        T(if (on) "On" else "Off", bold = true)
-                    }
-                }
-            }
-            T("Iptv Ultra 0.4. A player only: it comes with no channels.", Modifier.padding(top = 18.dp), 14.sp, color = Mute)
+            T("Playback", Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            Switch("Start with the last channel", "Plays it as soon as the app opens", m.user.startWithLastChannel) { on -> m.change { it.copy(startWithLastChannel = on) } }
+            if (!LocalTv.current) Switch("Keep playing in the background", "Sound goes on when the screen is off", m.user.keepPlayingInBackground) { on -> m.change { it.copy(keepPlayingInBackground = on) } }
+            T("Iptv Ultra 0.5. A player only: it comes with no channels.", Modifier.padding(top = 18.dp), 14.sp, color = Mute)
         }
     }
     if (newPin) PinDialog("Choose a PIN", "Four digits. If you forget it, you have to clear the app's data.", { newPin = false }) { m.setPin(it); newPin = false; true }
+}
+
+private val date = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy")
+
+@Composable
+private fun Switch(title: String, text: String, on: Boolean, onChange: (Boolean) -> Unit) =
+    Press({ onChange(!on) }, Modifier.fillMaxWidth().heightIn(min = 60.dp), base = Panel, active = on) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { T(title, bold = true); T(text, size = 14.sp, dim = true) }
+            T(if (on) "On" else "Off", bold = true)
+        }
+    }
+
+/** Shows, hides and locks groups. Playlists can have hundreds, so they can be filtered and changed together. */
+@Composable
+private fun ManageGroups(m: Model, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    var filter by remember { mutableStateOf("") }
+    val all = remember(m.library) { (m.library.live.map { it.group } + m.library.movies.map { it.group } + m.library.series.map { it.group }).filter { it.isNotBlank() }.distinct() }
+    val shown = remember(all, filter) { all.filter { it.contains(filter.trim(), true) } }
+    Column(Modifier.fillMaxSize().widthIn(max = 720.dp).padding(horizontal = 12.dp)) {
+        Row(Modifier.padding(top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconPress(Icons.Back, "Back to settings", onClick = onClose)
+            T("Groups", Modifier.padding(start = 8.dp), 22.sp, bold = true)
+        }
+        Field(filter, { filter = it }, "Find a group, such as FR or Sport", ime = ImeAction.Done)
+        Row(Modifier.padding(vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
+            Action(if (filter.isBlank()) "Show all" else "Show these ${shown.size}") { m.toggleHidden(shown, false) }
+            Action(if (filter.isBlank()) "Hide all" else "Hide these ${shown.size}") { m.toggleHidden(shown, true) }
+        }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(shown, key = { it }) { g ->
+                val hidden = m.user.isHidden(g)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Press({ m.toggleHidden(listOf(g), !hidden) }, Modifier.weight(1f).heightIn(min = 50.dp), base = Panel, active = !hidden) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            T(g, Modifier.weight(1f), dim = hidden, lines = 2); T(if (hidden) "Hidden" else "Shown", size = 15.sp, bold = !hidden, dim = hidden)
+                        }
+                    }
+                    if (m.user.hasPin) {
+                        val locked = m.user.isLocked(g)
+                        IconPress(Icons.Lock, if (locked) "Unlock $g" else "Lock $g", base = if (locked) OnAir else Panel, size = 50.dp) { m.toggleLock(g) }
+                    }
+                }
+            }
+        }
+    }
 }

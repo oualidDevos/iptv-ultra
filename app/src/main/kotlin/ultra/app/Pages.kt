@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -19,13 +20,16 @@ import ultra.core.*
 
 /** Poster, name and facts, the same for a film and a series. */
 @Composable
-private fun Head(name: String, group: String, poster: String, d: Details?, back: String, onBack: () -> Unit) = Column {
+private fun Head(name: String, group: String, poster: String, d: Details?, back: String, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit) = Column {
     if (d != null && d.backdrop.isNotBlank() && !LocalTv.current)
         AsyncImage(d.backdrop, null, Modifier.fillMaxWidth().padding(bottom = 14.dp).aspectRatio(16f / 9f).background(Panel, Round), contentScale = ContentScale.Crop)
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Logo(name, poster, Modifier.width(if (LocalTv.current) 150.dp else 120.dp).aspectRatio(2f / 3f), 18.sp, poster = true)
         Column(Modifier.weight(1f), Arrangement.spacedBy(7.dp)) {
-            IconPress(Icons.Back, back, onClick = onBack)
+            Row {
+                IconPress(Icons.Back, back, onClick = onBack)
+                IconPress(if (favorite) Icons.StarOn else Icons.Star, if (favorite) "Remove from favorites" else "Add to favorites", onClick = onFavorite)
+            }
             T(name, size = 26.sp, bold = true, lines = 4)
             val facts = listOfNotNull(d?.released?.take(4), d?.length, d?.rating?.takeIf { it.isNotBlank() }?.let { "Rated $it" }).filter { it.isNotBlank() }
             if (facts.isNotEmpty()) T(facts.joinToString("   "))
@@ -57,7 +61,7 @@ fun FilmPage(m: Model, film: Item) {
     if (LocalTv.current) LaunchedEffect(film.id) { runCatching { play.requestFocus() } }
     val at = m.user.position(film.id)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { Head(film.name, film.group, film.logo, details, "Back to the list") { m.openFilm = null } }
+        item { Head(film.name, film.group, film.logo, details, "Back to the list", m.user.isFavorite(film.id), { m.change { it.toggleFavorite(film.id) } }) { m.openFilm = null } }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -103,7 +107,7 @@ fun SeriesPage(m: Model, s: Series) {
     if (LocalTv.current && next != null) LaunchedEffect(s.id) { runCatching { play.requestFocus() } }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Head(s.name, s.group, s.poster, loaded?.first, "Back to all series") { m.openSeries = null } }
+        item { Head(s.name, s.group, s.poster, loaded?.first, "Back to all series", m.user.isFavorite(s.id), { m.change { it.toggleFavorite(s.id) } }) { m.openSeries = null } }
         if (next != null) item {
             Action(
                 (if (seen != null) "Continue" else "Play") + " season ${next.season}, episode ${next.number}", Icons.Play,
@@ -147,4 +151,49 @@ suspend fun aboutPlaying(m: Model, item: Item): Pair<String, String> = when (ite
     Kind.EPISODE -> item.name to m.seriesOf(item)?.let { s ->
         runCatching { m.episodes(s) }.getOrNull()?.let { (d, l) -> l.firstOrNull { it.item.id == item.id }?.about.orEmpty().ifBlank { d.about } } ?: s.plot
     }.orEmpty()
+}
+
+private val day = java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM")
+
+/** Past programmes of one channel, by day. */
+@Composable
+fun ArchivePage(m: Model, channel: Item) {
+    var list by remember(channel.id) { mutableStateOf<List<Past>?>(null) }
+    var problem by remember(channel.id) { mutableStateOf("") }
+    LaunchedEffect(channel.id) {
+        try { list = m.archive(channel) } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = explain(e) }
+    }
+    val first = remember { FocusRequester() }
+    if (LocalTv.current) LaunchedEffect(list == null) { runCatching { first.requestFocus() } }
+    // Next in the player goes forward in time.
+    val order = remember(list) { list.orEmpty().map { it.item }.reversed() }
+    val days = remember(list) { list.orEmpty().groupBy { java.time.Instant.ofEpochMilli(it.programme.start).atZone(java.time.ZoneId.systemDefault()).toLocalDate() } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconPress(Icons.Back, "Back", if (list.isNullOrEmpty()) Modifier.focusRequester(first) else Modifier) { m.openArchive = null }
+                Column(Modifier.padding(start = 8.dp)) { T(channel.name, size = 22.sp, bold = true, lines = 1); T("Past programmes", color = Mute) }
+            }
+        }
+        if (list.isNullOrEmpty()) item {
+            if (problem.isNotBlank()) Empty("Could not load past programmes", problem)
+            else if (list == null) T("Loading", Modifier.padding(12.dp), color = Mute)
+            else Empty("Nothing to replay", "The provider lists no past programmes for this channel.")
+        }
+        days.forEach { (date, items) ->
+            item { T(date.format(day), Modifier.padding(4.dp, 14.dp, 4.dp, 4.dp), 18.sp, bold = true) }
+            items(items, key = { it.item.id }) { p ->
+                Press({ m.watch(p.item, order) }, (if (p === list?.first()) Modifier.focusRequester(first) else Modifier).fillMaxWidth(), base = Panel, pad = PaddingValues(12.dp, 11.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        T(clock(p.programme.start), bold = true)
+                        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                            T(p.programme.title, bold = true, lines = 2)
+                            if (p.programme.about.isNotBlank()) T(p.programme.about, size = 15.sp, dim = true, lines = 2)
+                            m.user.position(p.item.id)?.let { Progress(it.at.toFloat() / it.length) }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

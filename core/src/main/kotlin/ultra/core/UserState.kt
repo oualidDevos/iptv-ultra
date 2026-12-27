@@ -19,6 +19,13 @@ data class UserState(
     val pinHash: String = "",
     val pinSalt: String = "",
     val keepPlayingInBackground: Boolean = true,
+    val hiddenGroups: Set<String> = emptySet(),
+    val sortLive: Sort = Sort.PROVIDER,
+    val sortMovies: Sort = Sort.PROVIDER,
+    val sortSeries: Sort = Sort.PROVIDER,
+    /** 0 small, 1 normal, 2 large */
+    val subtitleSize: Int = 1,
+    val startWithLastChannel: Boolean = false,
 ) {
     val source get() = sources.firstOrNull { it.id == currentSource } ?: sources.firstOrNull()
     val hasPin get() = pinHash.isNotEmpty()
@@ -28,6 +35,8 @@ data class UserState(
     fun toggleFavorite(id: String) = key(id).let { copy(favorites = if (it in favorites) favorites - it else favorites + it) }
     fun watched(id: String) = copy(recent = (listOf(key(id)) + (recent - key(id))).take(60))
     fun isLocked(group: String) = hasPin && key(group) in lockedGroups
+
+    fun isHidden(group: String) = key(group) in hiddenGroups
 
     /** Remembers where a film stopped, and forgets it when it was barely started or nearly finished. */
     fun remember(item: Item, at: Long, length: Long, now: Long): UserState {
@@ -54,6 +63,7 @@ data class UserState(
             recent = recent.filterNot { it.startsWith(p) },
             positions = positions.filterKeys { !it.startsWith(p) },
             lockedGroups = lockedGroups.filterNot { it.startsWith(p) }.toSet(),
+            hiddenGroups = hiddenGroups.filterNot { it.startsWith(p) }.toSet(),
         )
     }
 

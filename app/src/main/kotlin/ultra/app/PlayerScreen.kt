@@ -1,5 +1,7 @@
 package ultra.app
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -8,8 +10,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,6 +43,9 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
     var touched by remember { mutableIntStateOf(0) }
     var resize by remember { mutableIntStateOf(0) }
     var choosing by remember { mutableStateOf<Int?>(null) }
+    /** The open menu, by name. */
+    var menu by remember { mutableStateOf("") }
+    val context = LocalContext.current
     var about by remember { mutableStateOf<Pair<String, String>?>(null) }
     val scope = rememberCoroutineScope()
     var typed by remember { mutableStateOf("") }
@@ -52,8 +56,8 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
 
     val isTv = LocalTv.current
     BackHandler { if (controls && isTv && p.status != Status.ERROR) controls = false else m.full = false }
-    LaunchedEffect(controls, touched, p.status, choosing, about) {
-        if (controls && p.status == Status.PLAYING && choosing == null && about == null) { delay(5000); controls = false }
+    LaunchedEffect(controls, touched, p.status, choosing, about, menu) {
+        if (controls && p.status == Status.PLAYING && choosing == null && about == null && menu.isEmpty()) { delay(5000); controls = false }
     }
     LaunchedEffect(controls) { delay(50); runCatching { (if (controls) playButton else screen).requestFocus() } }
     LaunchedEffect(typed) { if (typed.isNotEmpty()) { delay(1500); typed.toIntOrNull()?.let { if (!m.playNumber(it)) m.notice = "There is no channel $it." }; typed = "" } }
@@ -100,7 +104,7 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
                 ) { controls = !controls; touched++ }
             },
     ) {
-        Video(p, Modifier.fillMaxSize(), resize)
+        Video(p, Modifier.fillMaxSize(), resize, m.user.subtitleSize)
         if (p.status == Status.LOADING) T("Loading", Modifier.align(if (controls && !isTv) Alignment.TopCenter else Alignment.Center).padding(top = if (controls && !isTv) 64.dp else 0.dp).background(Ground.copy(alpha = 0.8f), Round).padding(18.dp, 10.dp), 18.sp, bold = true)
         if (typed.isNotEmpty()) T(typed, Modifier.align(Alignment.TopEnd).padding(36.dp).background(Ground, Round).padding(20.dp, 8.dp), 40.sp, bold = true)
         if (p.status == Status.ERROR) Column(
@@ -118,7 +122,10 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
                     val under = m.seriesOf(item)?.name ?: item.group
                     if (under.isNotBlank()) T(under, color = Mute, lines = 1)
                 }
-                T(clock(m.now), size = 22.sp, bold = true)
+                Column(horizontalAlignment = Alignment.End) {
+                    T(clock(m.now), size = 22.sp, bold = true)
+                    m.sleepAt?.let { T("Stops at ${clock(it)}", size = 14.sp, color = Mute) }
+                }
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -135,10 +142,9 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
                     if (p.choices(C.TRACK_TYPE_AUDIO).size > 1) IconPress(Icons.Audio, "Sound track", size = 54.dp) { choosing = C.TRACK_TYPE_AUDIO }
                     if (p.choices(C.TRACK_TYPE_TEXT).isNotEmpty()) IconPress(Icons.Subtitles, "Subtitles", size = 54.dp) { choosing = C.TRACK_TYPE_TEXT }
                     IconPress(Icons.Info, "Description", size = 54.dp) { scope.launch { about = aboutPlaying(m, item) } }
-                    // PlayerView modes: 0 fit, 4 zoom, 3 fill
-                    IconPress(Icons.Shape, "Picture shape", size = 54.dp) { resize = when (resize) { 0 -> 4; 4 -> 3; else -> 0 }; touched++ }
                     if (live) IconPress(if (m.user.isFavorite(item.id)) Icons.StarOn else Icons.Star, "Favorite", size = 54.dp) { m.change { it.toggleFavorite(item.id) }; touched++ }
                     if (pip != null) IconPress(Icons.Pip, "Small window", size = 54.dp, onClick = pip)
+                    IconPress(Icons.More, "More", size = 54.dp) { menu = "More" }
                 }
             }
         }
@@ -164,24 +170,34 @@ fun PlayerScreen(m: Model, pip: (() -> Unit)?) {
     }
 
     choosing?.let { type ->
-        val first = remember { FocusRequester() }
-        Dialog({ choosing = null }) {
-            LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-            Column(Modifier.widthIn(max = 420.dp).background(Panel, Round).padding(18.dp), Arrangement.spacedBy(10.dp)) {
-                T(if (type == C.TRACK_TYPE_AUDIO) "Sound track" else "Subtitles", size = 20.sp, bold = true)
-                p.tracksVersion
-                LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    itemsIndexed(p.choices(type)) { i, c ->
-                        Press({ p.choose(type, c); choosing = null }, Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (i == 0) Modifier.focusRequester(first) else Modifier), active = c.selected) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                T(c.label, Modifier.weight(1f), bold = c.selected); if (c.selected) Glyph(Icons.Check)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        p.tracksVersion
+        val sizes = if (type == C.TRACK_TYPE_TEXT) listOf(Choice("Text size") { menu = "Text size" }) else emptyList()
+        ChoiceDialog(if (type == C.TRACK_TYPE_AUDIO) "Sound track" else "Subtitles", p.choices(type).map { c -> Choice(c.label, c.selected) { p.choose(type, c) } } + sizes) { choosing = null }
     }
+
+    val close = { menu = "" }
+    when (menu) {
+        "More" -> ChoiceDialog("More", listOfNotNull(
+            Choice("Picture shape") { menu = "Picture shape" },
+            if (live) null else Choice("Speed") { menu = "Speed" },
+            Choice("Sleep timer") { menu = "Sleep timer" },
+            if (isTv) null else Choice("Open in another app, such as VLC") { openElsewhere(m, context) },
+        ), close)
+        // PlayerView modes: 0 fit, 4 zoom, 3 fill
+        "Picture shape" -> ChoiceDialog(menu, listOf(0 to "Whole picture", 4 to "Fill the screen, cut the edges", 3 to "Stretch").map { (k, v) -> Choice(v, resize == k) { resize = k } }, close)
+        "Speed" -> ChoiceDialog(menu, listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).map { f -> Choice(if (f == 1f) "Normal" else "${f.toString().removeSuffix(".0")}x", p.speed == f) { p.changeSpeed(f) } }, close)
+        "Sleep timer" -> ChoiceDialog(menu, listOf(0, 15, 30, 45, 60, 90, 120).map { n -> Choice(if (n == 0) "Off" else "Stop in $n minutes", n == 0 && m.sleepAt == null) { m.sleepIn(n) } }, close)
+        "Text size" -> ChoiceDialog(menu, listOf("Small", "Normal", "Large").mapIndexed { i, v -> Choice(v, m.user.subtitleSize == i) { m.change { it.copy(subtitleSize = i) } } }, close)
+    }
+}
+
+/** Hands the stream to another player, and stops here, since many accounts allow one stream at a time. */
+private fun openElsewhere(m: Model, context: android.content.Context) {
+    val address = m.playback.address ?: return
+    val name = m.playback.item?.name
+    val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(address), "video/*").putExtra("title", name)
+    m.playback.stop(); m.full = false
+    try { context.startActivity(Intent.createChooser(view, name)) } catch (e: android.content.ActivityNotFoundException) { m.notice = "No other video app is installed." }
 }
 
 @Composable

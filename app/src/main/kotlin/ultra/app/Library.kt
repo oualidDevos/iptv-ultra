@@ -5,6 +5,7 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -28,10 +29,13 @@ import kotlinx.coroutines.delay
 import ultra.core.*
 
 @Composable
-private fun Poster(name: String, art: String, modifier: Modifier = Modifier, part: Float? = null, onClick: () -> Unit) =
-    Press(onClick, modifier, pad = PaddingValues(5.dp), label = name) {
+private fun Poster(name: String, art: String, modifier: Modifier = Modifier, part: Float? = null, favorite: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) =
+    Press(onClick, modifier, onLong = onLong, pad = PaddingValues(5.dp), label = name) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Logo(name, art, Modifier.fillMaxWidth().aspectRatio(2f / 3f), 18.sp, poster = true)
+            Box {
+                Logo(name, art, Modifier.fillMaxWidth().aspectRatio(2f / 3f), 18.sp, poster = true)
+                if (favorite) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).background(Dark, Round).padding(5.dp)) { Glyph(Icons.StarOn, 16.dp, Ink) }
+            }
             if (part != null) Progress(part)
             T(name, size = 15.sp, lines = 2, modifier = Modifier.heightIn(min = 38.dp))
         }
@@ -59,10 +63,11 @@ fun FilmsScreen(m: Model) {
     var group by rememberSaveable { mutableStateOf(ALL) }
     val all = m.films
     if (m.library.movies.isEmpty()) return NoContent(m, "movies", m.library.moviesProblem)
-    val groups = remember(m.library) { m.library.movies.map { it.group }.filter { it.isNotBlank() }.distinct() }
-    val list = remember(all, group) { if (group == ALL) all else all.filter { it.group == group } }
+    val groups = m.filmGroups
+    val list = remember(all, group, if (group == FAVORITES) m.user.favorites else null) { when (group) { ALL -> all; FAVORITES -> all.filter { m.user.isFavorite(it.id) }; else -> all.filter { it.group == group } } }
     Column(Modifier.fillMaxSize()) {
-        GroupChips(m, groups, group, false) { group = it }
+        GroupChips(m, listOf(ALL, FAVORITES) + groups, group, m.user.sortMovies, { by -> m.change { it.copy(sortMovies = by) } }) { group = it }
+        if (group == FAVORITES && list.isEmpty()) Empty("No favorites yet", "Hold a movie, or press the star on its page, to keep it here.")
         LazyVerticalGrid(GridCells.Adaptive(116.dp), Modifier.weight(1f), rememberLazyGridState(), contentPadding = PaddingValues(10.dp, 0.dp, 10.dp, 24.dp)) {
             val going = m.user.continueWatching().filter { m.allowed(it.item) }
             if (group == ALL && going.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -72,7 +77,7 @@ fun FilmsScreen(m: Model) {
                     T("All movies", Modifier.padding(6.dp, 14.dp, 6.dp, 8.dp), 19.sp, bold = true)
                 }
             }
-            items(list, key = { it.id }) { f -> Poster(f.name, f.logo, returning(m, f.id), part = m.user.position(f.id)?.let { it.at.toFloat() / it.length }) { m.open(f, list) } }
+            items(list, key = { it.id }) { f -> Poster(f.name, f.logo, returning(m, f.id), m.user.position(f.id)?.let { it.at.toFloat() / it.length }, m.user.isFavorite(f.id), { m.change { it.toggleFavorite(f.id) } }) { m.open(f, list) } }
         }
     }
 }
@@ -82,12 +87,13 @@ fun SeriesScreen(m: Model) {
     var group by rememberSaveable { mutableStateOf(ALL) }
     val all = m.series
     if (m.library.series.isEmpty()) return NoContent(m, "series", m.library.seriesProblem)
-    val groups = remember(m.library) { m.library.series.map { it.group }.filter { it.isNotBlank() }.distinct() }
-    val list = remember(all, group) { if (group == ALL) all else all.filter { it.group == group } }
+    val groups = m.seriesGroups
+    val list = remember(all, group, if (group == FAVORITES) m.user.favorites else null) { when (group) { ALL -> all; FAVORITES -> all.filter { m.user.isFavorite(it.id) }; else -> all.filter { it.group == group } } }
     Column(Modifier.fillMaxSize()) {
-        GroupChips(m, groups, group, false) { group = it }
+        GroupChips(m, listOf(ALL, FAVORITES) + groups, group, m.user.sortSeries, { by -> m.change { it.copy(sortSeries = by) } }) { group = it }
+        if (group == FAVORITES && list.isEmpty()) Empty("No favorites yet", "Hold a series, or press the star on its page, to keep it here.")
         LazyVerticalGrid(GridCells.Adaptive(116.dp), Modifier.weight(1f), rememberLazyGridState(), contentPadding = PaddingValues(10.dp, 0.dp, 10.dp, 24.dp)) {
-            items(list, key = { it.id }) { s -> Poster(s.name, s.poster, returning(m, s.id)) { m.showSeries(s) } }
+            items(list, key = { it.id }) { s -> Poster(s.name, s.poster, returning(m, s.id), null, m.user.isFavorite(s.id), { m.change { it.toggleFavorite(s.id) } }) { m.showSeries(s) } }
         }
     }
 }

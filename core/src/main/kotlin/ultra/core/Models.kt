@@ -21,7 +21,18 @@ data class Item(
     val fallbackUrl: String = "",
     /** For an episode, the series it belongs to. */
     val seriesId: String = "",
+    /** When the provider added it, in seconds. */
+    val added: Long = 0,
+    val rating: Float = 0f,
+    /** For a channel, how many past days can be replayed. */
+    val archiveDays: Int = 0,
 )
+
+@Serializable
+enum class Sort { PROVIDER, NAME, NEWEST, RATING }
+
+/** A past programme that can be replayed. */
+data class Past(val programme: Programme, val item: Item)
 
 @Serializable
 data class Episode(val season: Int, val number: Int, val item: Item, val about: String = "", val length: String = "")
@@ -42,6 +53,8 @@ data class Series(
     /** Empty for Xtream series until their details are fetched. */
     val episodes: List<Episode> = emptyList(),
     val remoteId: String = "",
+    val added: Long = 0,
+    val rating: Float = 0f,
 )
 
 @Serializable
@@ -60,7 +73,7 @@ data class Library(
     val isComplete get() = format == FORMAT && moviesProblem.isEmpty() && seriesProblem.isEmpty()
     val isEmpty get() = live.isEmpty() && movies.isEmpty() && series.isEmpty()
 
-    companion object { const val FORMAT = 1 }
+    companion object { const val FORMAT = 2 }
 }
 
 @Serializable

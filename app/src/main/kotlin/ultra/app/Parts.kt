@@ -14,6 +14,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
@@ -39,6 +41,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 
 // The palette is a television test card: grey ground, white, and the colour bars.
@@ -151,6 +154,26 @@ fun Progress(part: Float, modifier: Modifier = Modifier, color: Color = OnAir) =
 fun ColourBars(modifier: Modifier = Modifier, height: Dp = 6.dp) =
     Row(modifier.height(height)) { Bars.forEach { Box(Modifier.weight(1f).fillMaxHeight().background(it)) } }
 
+class Choice(val label: String, val selected: Boolean = false, val pick: () -> Unit)
+
+/** A short list to pick one thing from. */
+@Composable
+fun ChoiceDialog(title: String, choices: List<Choice>, onClose: () -> Unit) = Dialog(onClose) {
+    val first = remember { FocusRequester() }
+    val start = choices.indexOfFirst { it.selected }.coerceAtLeast(0)
+    LaunchedEffect(title) { runCatching { first.requestFocus() } }
+    Column(Modifier.widthIn(max = 420.dp).background(Panel, Round).padding(18.dp), Arrangement.spacedBy(10.dp)) {
+        T(title, size = 20.sp, bold = true)
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            choices.forEachIndexed { i, c ->
+                Press({ onClose(); c.pick() }, Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (i == start) Modifier.focusRequester(first) else Modifier), active = c.selected) {
+                    Row(verticalAlignment = Alignment.CenterVertically) { T(c.label, Modifier.weight(1f), bold = c.selected); if (c.selected) Glyph(Icons.Check) }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun Empty(title: String, text: String, modifier: Modifier = Modifier, action: @Composable () -> Unit = {}) =
     Column(modifier.fillMaxWidth().padding(24.dp), Arrangement.spacedBy(10.dp)) {
@@ -211,6 +234,9 @@ object Icons {
     val Back10 = line("M12 5a8 8 0 1 1-7.5 5.2 M12.6 1.9L9.3 5l3.3 3.1")
     val Forward10 = line("M12 5a8 8 0 1 0 7.5 5.2 M11.4 1.9L14.7 5l-3.3 3.1")
     val Info = line("M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17z M12 11v5 M12 7.8v0.1")
+    val More = line("M4.6 12h0.8 M11.6 12h0.8 M18.6 12h0.8")
+    val Sort = line("M4 6h13 M4 12h9 M4 18h5 M18 10v9 M15 16l3 3 3-3")
+    val Replay = line("M4 12a8 8 0 1 0 2.3-5.6 M4 3v5h5 M12 8v4.5l3 2")
     val Audio = line("M4 9.5v5h4l5 4v-13l-5 4z M16.5 9a4.2 4.2 0 0 1 0 6 M19 6.5a7.8 7.8 0 0 1 0 11")
     val Subtitles = line("M3 5h18v14H3z M7 12h4 M14 12h3 M7 15.5h7")
     val Shape = line("M3 6h18v12H3z M7 12v-2.5h2.5 M17 12v2.5h-2.5")

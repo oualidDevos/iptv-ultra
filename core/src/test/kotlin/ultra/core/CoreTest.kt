@@ -101,6 +101,17 @@ class CoreTest {
         assertEquals(Details("About F", "Drama", "X, Y", "", "2020-02-01", "7.4", "1 h 45 min", "http://b/1.jpg"), x.movie(lib.movies.single()))
     }
 
+    @Test fun findsPastProgrammes() {
+        fun b(s: String) = java.util.Base64.getEncoder().encodeToString(s.toByteArray())
+        fun row(t: String, start: Long, at: String) = """{"title":"${b(t)}","description":"${b("About $t")}","start":"$at","end":"x","start_timestamp":"$start","stop_timestamp":"${start + 1800}"}"""
+        val now = 1_798_398_000L
+        val x = xtream(mapOf("get_simple_data_table&stream_id=12" to """{"epg_listings":[${row("Old", now - 200_000, "2026-12-25 12:26:40")},${row("Été", now - 7200, "2026-12-27 18:00:00")},${row("Later", now - 3600, "2026-12-27 19:00:00")},${row("On now", now - 60, "2026-12-27 19:59:00")}]}"""))
+        val list = x.archive(Item("xl|12", "N", "u", archiveDays = 1), now * 1000)
+        assertEquals(listOf("Later", "Été"), list.map { it.programme.title })
+        assertEquals("http://h:80/timeshift/me/p%20w/30/2026-12-27:18-00/12.ts", list[1].item.url)
+        assertEquals("About Été", list[1].programme.about)
+    }
+
     @Test fun copesWithOddServers() {
         val groups = "get_vod_categories" to """[{"category_id":"1","category_name":"A"},{"category_id":2,"category_name":"B"}]"""
         fun film(id: Int, g: Int = 1) = """{"stream_id":$id,"name":"F$id","category_id":"$g"}"""
