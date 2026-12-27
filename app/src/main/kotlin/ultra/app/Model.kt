@@ -120,7 +120,7 @@ class Model(private val store: Store, val playback: Playback, private val scope:
         library = l ?: Library()
         guide = g ?: emptyMap()
         val old = System.currentTimeMillis() - library.updatedAt > 12 * Store.HOUR
-        if (l == null || old) refresh(quiet = l != null)
+        if (l == null || old || !library.isComplete) refresh(quiet = l != null)
         else if (withContext(Dispatchers.IO) { store.guideAge(s.id) } > 6 * Store.HOUR) refreshGuide(s)
     }
 
@@ -131,12 +131,24 @@ class Model(private val store: Store, val playback: Playback, private val scope:
             if (!quiet) busy = "Updating channels"
             try {
                 val lib = withContext(Dispatchers.IO) { store.fetchLibrary(s) }
-                if (user.source?.id == s.id) library = lib
+                // Films and series stay on screen while their new lists load.
+                library = if (s.type == SourceType.XTREAM) lib.copy(movies = library.movies, series = library.series) else lib
+                refreshVod(s)
                 refreshGuide(s)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Throwable) { if (!quiet) notice = explain(e) }
             finally { busy = "" }
         }
+    }
+
+    private suspend fun refreshVod(s: Source) {
+        if (s.type != SourceType.XTREAM) return
+        busy = "Loading movies and series"
+        try {
+            val lib = library
+            val full = withContext(Dispatchers.IO) { store.fetchVod(s, lib) }
+            if (user.source?.id == s.id) library = full
+        } finally { busy = "" }
     }
 
     private suspend fun refreshGuide(s: Source) {
@@ -169,7 +181,11 @@ class Model(private val store: Store, val playback: Playback, private val scope:
                 change { it.copy(sources = it.sources + s, currentSource = id) }
                 reset(); library = lib; guide = emptyMap()
                 loading?.cancel()
-                loading = scope.launch { refreshGuide(s) }
+                loading = scope.launch {
+                    try { refreshVod(s); refreshGuide(s) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Throwable) { notice = explain(e) }
+                }
                 return null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Throwable) { failure = e }

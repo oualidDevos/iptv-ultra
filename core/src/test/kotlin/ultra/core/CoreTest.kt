@@ -78,18 +78,38 @@ class CoreTest {
         "get_series" to """[{"series_id":9,"name":"S","cover":"c"}]""",
         "get_series_info" to """{"episodes":{"1":[{"id":"88","episode_num":"2","title":"B","season":1,"info":[]},{"id":"87","episode_num":1,"title":"A","season":1}]}}""",
     )
-    private fun xtream(a: Map<String, String> = answers) = Xtream("h:80/", "me", "p w") { url ->
-        a[Regex("action=(\\w+)").find(url)?.groupValues?.get(1).orEmpty()] ?: throw java.io.IOException("404")
-    }
+    private fun xtream(a: Map<String, String> = answers) = Xtream("h:80/", "me", "p w", object : Fetch {
+        override fun <T> open(url: String, use: (java.io.InputStream) -> T): T {
+            val action = Regex("action=(.+)").find(url)?.groupValues?.get(1).orEmpty().substringBefore("&series_id")
+            return use((a[action] ?: throw java.io.IOException("404")).byteInputStream())
+        }
+    })
 
     @Test fun readsXtreamAccount() {
         val x = xtream()
         assertEquals(1800000000000, x.account().expires)
-        val lib = x.library(1)
+        val lib = Library(x.channels(), x.movies(), x.series())
         assertEquals("http://h:80/live/me/p%20w/12.m3u8", lib.live.single().url)
         assertEquals("News", lib.live.single().group); assertEquals("", lib.live.single().logo)
         assertEquals("http://h:80/movie/me/p%20w/3.mkv", lib.movies.single().url)
         assertEquals(listOf("A", "B"), x.episodes(lib.series.single()).map { it.item.name })
+    }
+
+    @Test fun copesWithOddServers() {
+        val groups = "get_vod_categories" to """[{"category_id":"1","category_name":"A"},{"category_id":2,"category_name":"B"}]"""
+        fun film(id: Int, g: Int = 1) = """{"stream_id":$id,"name":"F$id","category_id":"$g"}"""
+        fun ids(vararg p: Pair<String, String>) = xtream(mapOf(*p)).movies().map { it.id to it.group }
+        val both = listOf("xm|1" to "A", "xm|2" to "B")
+        // Whole list empty, or refused: asked for by group, and a film in two groups is kept once.
+        val parts = arrayOf("get_vod_streams&category_id=1" to "[${film(1)}]", "get_vod_streams&category_id=2" to "[${film(2, 2)},${film(1)}]")
+        assertEquals(both, ids(groups, "get_vod_streams" to "[]", *parts))
+        assertEquals(both, ids(groups, *parts))
+        assertEquals(both, ids(groups, "get_vod_streams" to """{"0":${film(1)},"1":${film(2, 2)}}"""))
+        assertEquals(both, ids(groups, "get_vod_streams" to "\uFEFF<br />Warning: x\n[${film(1)},${film(2, 2)}]"))
+        assertEquals(both, ids(groups, "get_vod_streams" to "[${film(1)},${film(2, 2)},{\"stream_id\":3,"))
+        // Nothing there is not a failure, but a refusal is.
+        assertEquals(emptyList(), ids("get_vod_streams" to "[]"))
+        assertFailsWith<java.io.IOException> { ids(groups) }
     }
 
     @Test fun explainsBadLogins() {

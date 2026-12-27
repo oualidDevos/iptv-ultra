@@ -97,7 +97,7 @@ object M3u {
             val (name, first) = showInfo.getValue(key)
             Series("m3u|$key", name, first.group, first.logo, episodes = eps.sortedWith(compareBy({ it.season }, { it.number })))
         }
-        return Library(live, movies, series, epg.toList(), now)
+        return Library(live, movies, series, epg.toList(), now, format = Library.FORMAT)
     }
 
     private fun attributes(line: String) = attr.findAll(line).associate { it.groupValues[1].lowercase() to it.groupValues[2].trim() }

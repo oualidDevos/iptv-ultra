@@ -7,24 +7,28 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import ultra.core.*
 
-const val USER_AGENT = "IptvUltra/0.2 (Android) ExoPlayer"
+const val USER_AGENT = "IptvUltra/0.3 (Android) ExoPlayer"
 
 class HttpException(val code: Int) : IOException("HTTP $code")
 
+@OptIn(ExperimentalSerializationApi::class)
 /** Reads playlists and guides from the network, and keeps an offline copy of each in the app's private files. */
 class Store(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(150, TimeUnit.SECONDS).build()
     private val guideType = MapSerializer(String.serializer(), ListSerializer(Programme.serializer()))
     private val dir: File = context.filesDir
 
@@ -42,18 +46,31 @@ class Store(private val context: Context) {
         input.use { i -> File(dir, "$id.m3u").outputStream().use { i.copyTo(it) } }
     }
 
+    /** For an Xtream account this is the channels only; [fetchVod] adds the rest, which can take long. */
     fun fetchLibrary(s: Source): Library {
         val now = System.currentTimeMillis()
         val lib = when (s.type) {
-            SourceType.XTREAM -> xtream(s).run { account(); library(now) }
+            SourceType.XTREAM -> xtream(s).run { account(); Library(channels(), epgUrls = listOf(epgUrl), updatedAt = now) }
             SourceType.M3U_URL -> open(s.url) { M3u.parse(Xmltv.unzip(it).bufferedReader(), s.url, now) }
             SourceType.M3U_FILE -> File(dir, "${s.id}.m3u").inputStream().use { M3u.parse(Xmltv.unzip(it).bufferedReader(), "", now) }
             SourceType.TEST -> context.assets.open("test.m3u").use { M3u.parse(it.bufferedReader(), "", now) }
         }
-        if (lib.isEmpty) throw IOException("No channels were found there. Check that the address leads to an M3U playlist.")
-        write("${s.id}.library.json", Library.serializer(), lib)
+        if (lib.isEmpty && s.type != SourceType.XTREAM) throw IOException("No channels were found there. Check that the address leads to an M3U playlist.")
+        if (s.type != SourceType.XTREAM) save(s, lib)
         return lib
     }
+
+    /** Adds films and series. When one can't be loaded, keeps what [lib] had of it and says why. */
+    fun fetchVod(s: Source, lib: Library): Library {
+        val x = xtream(s)
+        var out = lib.copy(moviesProblem = "", seriesProblem = "", format = Library.FORMAT)
+        out = try { out.copy(movies = x.movies()) } catch (e: Throwable) { out.copy(moviesProblem = explain(e)) }
+        out = try { out.copy(series = x.series()) } catch (e: Throwable) { out.copy(seriesProblem = explain(e)) }
+        save(s, out)
+        return out
+    }
+
+    private fun save(s: Source, lib: Library) = write("${s.id}.library.json", Library.serializer(), lib)
 
     fun fetchGuide(s: Source, lib: Library): Guide {
         val now = System.currentTimeMillis()
@@ -76,7 +93,9 @@ class Store(private val context: Context) {
 
     fun episodes(s: Source, series: Series) = xtream(s).episodes(series)
 
-    private fun xtream(s: Source) = Xtream(s.url, s.username, s.password) { url -> open(url) { it.bufferedReader().readText() } }
+    private fun xtream(s: Source) = Xtream(s.url, s.username, s.password, object : Fetch {
+        override fun <T> open(url: String, use: (InputStream) -> T) = this@Store.open(url, use)
+    })
 
     private fun <T> open(url: String, use: (InputStream) -> T): T {
         val request = try {
@@ -89,13 +108,13 @@ class Store(private val context: Context) {
     }
 
     private fun <T> read(name: String, type: KSerializer<T>): T? = runCatching {
-        json.decodeFromString(type, AtomicFile(File(dir, name)).readFully().decodeToString())
+        AtomicFile(File(dir, name)).openRead().buffered().use { json.decodeFromStream(type, it) }
     }.getOrNull()
 
     private fun <T> write(name: String, type: KSerializer<T>, value: T) {
         val f = AtomicFile(File(dir, name))
         val out = f.startWrite()
-        try { out.write(json.encodeToString(type, value).encodeToByteArray()); f.finishWrite(out) }
+        try { out.buffered(1 shl 16).let { json.encodeToStream(type, value, it); it.flush() }; f.finishWrite(out) }
         catch (e: Throwable) { f.failWrite(out); throw e }
     }
 

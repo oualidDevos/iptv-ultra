@@ -43,8 +43,16 @@ data class Library(
     val series: List<Series> = emptyList(),
     val epgUrls: List<String> = emptyList(),
     val updatedAt: Long = 0,
+    /** Why films or series are missing, in words for the person. Empty when all went well. */
+    val moviesProblem: String = "",
+    val seriesProblem: String = "",
+    /** Raised when loading improves, so that copies saved by older versions are fetched again. */
+    val format: Int = 0,
 ) {
+    val isComplete get() = format == FORMAT && moviesProblem.isEmpty() && seriesProblem.isEmpty()
     val isEmpty get() = live.isEmpty() && movies.isEmpty() && series.isEmpty()
+
+    companion object { const val FORMAT = 1 }
 }
 
 @Serializable

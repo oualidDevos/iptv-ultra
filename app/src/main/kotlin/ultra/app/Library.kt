@@ -33,11 +33,19 @@ private fun Poster(name: String, art: String, modifier: Modifier = Modifier, par
         }
     }
 
+/** Tells apart still loading, a failure and a playlist that has none. */
+@Composable
+private fun NoContent(m: Model, what: String, problem: String) = when {
+    m.busy.isNotBlank() -> Empty("One moment", m.busy)
+    problem.isNotBlank() -> Empty("Could not load the $what", problem) { Action("Try again", Icons.Refresh) { m.refresh() } }
+    else -> Empty("No $what", "Your provider's list has no $what.") { Action("Check again", Icons.Refresh) { m.refresh() } }
+}
+
 @Composable
 fun FilmsScreen(m: Model) {
     var group by remember { mutableStateOf(ALL) }
     val all = m.films
-    if (m.library.movies.isEmpty()) return Empty("No movies", "This playlist has no movies.")
+    if (m.library.movies.isEmpty()) return NoContent(m, "movies", m.library.moviesProblem)
     val groups = remember(m.library) { m.library.movies.map { it.group }.filter { it.isNotBlank() }.distinct() }
     val list = remember(all, group) { if (group == ALL) all else all.filter { it.group == group } }
     Column(Modifier.fillMaxSize()) {
@@ -61,7 +69,7 @@ fun SeriesScreen(m: Model) {
     m.openSeries?.let { return SeriesDetail(m, it) }
     var group by remember { mutableStateOf(ALL) }
     val all = m.series
-    if (m.library.series.isEmpty()) return Empty("No series", "This playlist has no series.")
+    if (m.library.series.isEmpty()) return NoContent(m, "series", m.library.seriesProblem)
     val groups = remember(m.library) { m.library.series.map { it.group }.filter { it.isNotBlank() }.distinct() }
     val list = remember(all, group) { if (group == ALL) all else all.filter { it.group == group } }
     Column(Modifier.fillMaxSize()) {

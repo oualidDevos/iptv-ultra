@@ -156,7 +156,7 @@ fun SettingsScreen(m: Model) {
                     }
                 }
             }
-            T("Iptv Ultra 0.2. A player only: it comes with no channels.", Modifier.padding(top = 18.dp), 14.sp, color = Mute)
+            T("Iptv Ultra 0.3. A player only: it comes with no channels.", Modifier.padding(top = 18.dp), 14.sp, color = Mute)
         }
     }
     if (newPin) PinDialog("Choose a PIN", "Four digits. If you forget it, you have to clear the app's data.", { newPin = false }) { m.setPin(it); newPin = false; true }
