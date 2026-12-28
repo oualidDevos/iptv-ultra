@@ -108,7 +108,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         scope.launch { while (true) { delay(20_000); now = System.currentTimeMillis() } }
     }
 
-    fun go(t: Tab) { openDownloads = false; openArchive = null; openFilm = null; openSeries = null; tab = t }
+    fun go(t: Tab) { settingUpSubtitles = false; openDownloads = false; openArchive = null; openFilm = null; openSeries = null; tab = t }
 
     fun allowed(i: Item) = unlocked || !user.isLocked(i.group)
 
@@ -173,6 +173,40 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
                 if (playback.item?.id == i.id) cues = list
             } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { notice = explain(e) }
         }
+    }
+
+    /** Whether the page for the OpenSubtitles key is open. */
+    var settingUpSubtitles by mutableStateOf(false)
+
+    /** Tries the key first. Returns what went wrong, or null. */
+    suspend fun setSubtitleKey(key: String, name: String, password: String): String? {
+        val next = user.copy(subtitleKey = key.trim(), subtitleUser = name.trim(), subtitlePassword = password)
+        try { withContext(Dispatchers.IO) { store.checkSubtitleKey(next) } }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return explain(e) }
+        change { it.copy(subtitleKey = next.subtitleKey, subtitleUser = next.subtitleUser, subtitlePassword = next.subtitlePassword) }
+        return null
+    }
+
+    /** What to search for: a film by its name, an episode by its series and number. */
+    suspend fun wanted(item: Item): Wanted {
+        val s = seriesOf(item) ?: return OpenSubtitles.wanted(item.name)
+        val e = runCatching { episodes(s) }.getOrNull()?.second?.firstOrNull { it.item.id == item.id }
+        return OpenSubtitles.wanted(s.name).copy(season = e?.season ?: 0, episode = e?.number ?: 0)
+    }
+
+    suspend fun findSubtitles(w: Wanted, language: String): List<Found> {
+        change { it.copy(searchLanguage = language) }
+        val u = user
+        return withContext(Dispatchers.IO) { store.findSubtitles(u, w, language) }
+    }
+
+    suspend fun useSubtitles(f: Found, i: Item) {
+        val u = user
+        val s = u.source?.id ?: return
+        val (list, left) = withContext(Dispatchers.IO) { store.fetchSubtitles(u, f, s, i.id) }
+        change { it.copy(subtitleDelays = it.subtitleDelays - it.key(i.id)) }
+        if (playback.item?.id == i.id) cues = list
+        notice = if (left == null) tr("Subtitles added.") else tr("Subtitles added. Downloads left today: %s", left)
     }
 
     fun closeSubtitles() {

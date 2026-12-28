@@ -192,6 +192,7 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
     choosing?.let { type ->
         p.tracksVersion
         val more = if (type != C.TRACK_TYPE_TEXT) emptyList() else listOfNotNull(
+            if (live) null else Choice(tr("Search for subtitles")) { menu = "Search" },
             if (live) null else Choice(tr("Open a subtitle file")) {
                 try { pick.launch(arrayOf("*/*")) } catch (e: android.content.ActivityNotFoundException) { m.notice = tr("This device has no file picker.") }
             },
@@ -206,6 +207,7 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
     val close = { menu = "" }
     when (menu) {
         "Timing" -> TimingDialog(m, close)
+        "Search" -> SubtitleSearch(m, item, close)
         "More" -> ChoiceDialog(tr("More"), listOfNotNull(
             Choice(tr("Picture shape")) { menu = "Picture shape" },
             if (live) null else Choice(tr("Speed")) { menu = "Speed" },

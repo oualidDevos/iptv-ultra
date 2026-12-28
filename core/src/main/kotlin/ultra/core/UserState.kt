@@ -36,6 +36,12 @@ data class UserState(
     /** The language chosen last, empty when none was, or [OFF]. */
     val subtitleLanguage: String = "",
     val audioLanguage: String = "",
+    /** The person's own key for opensubtitles.com, and a login that is optional. */
+    val subtitleKey: String = "",
+    val subtitleUser: String = "",
+    val subtitlePassword: String = "",
+    /** The language subtitles were searched in last. */
+    val searchLanguage: String = "",
     val subtitleBox: Boolean = false,
     /** How much later an opened subtitle file is shown, in milliseconds. */
     val subtitleDelays: Map<String, Long> = emptyMap(),

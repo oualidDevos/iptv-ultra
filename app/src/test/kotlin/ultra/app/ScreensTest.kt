@@ -140,6 +140,51 @@ class ScreensTest {
         rule.runOnIdle { assertEquals(500, m.subtitleDelay); m.full = false }
     }
 
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun searchesForSubtitles() {
+        val m = start(false)
+        val files = LocalServer { _, reply -> reply.send(200, "1\n00:00:00,000 --> 00:01:00,000\nBonsoir".toByteArray(), emptyMap()) }
+        val sent = java.util.Collections.synchronizedList(ArrayList<String>())
+        (RuntimeEnvironment.getApplication() as UltraApp).store.ask = Ask { _, url, h, _ ->
+            sent += url
+            if (h["Api-Key"] != "good") Answer(403, "{}")
+            else if ("/download" in url) Answer(200, """{"link":"http://localhost:${files.port}/f.srt","remaining":4}""")
+            else Answer(200, """{"data":[{"attributes":{"language":"fr","release":"Harbour.Lights.S01E02.1080p.WEB","download_count":12345,"hearing_impaired":true,"files":[{"file_id":7}]}},{"attributes":{"language":"fr","release":"Harbour.Lights.S01E02.HDTV","download_count":310,"files":[{"file_id":8}]}}]}""")
+        }
+        rule.runOnIdle { m.openSeries = series[0]; m.watch(series[0].episodes[1].item) }
+        rule.onNodeWithContentDescription("Subtitles").performClick(); rule.onNodeWithText("Search for subtitles").performClick(); shot("phone-nokey")
+        rule.onNodeWithText("Set it up").performClick(); shot("phone-key")
+        rule.onNodeWithContentDescription("OpenSubtitles API key").performTextInput("bad")
+        rule.onNodeWithText("Save").performScrollTo().performClick()
+        wait { rule.onAllNodesWithText("OpenSubtitles did not accept the key.").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("OpenSubtitles API key").performTextReplacement(" good ")
+        rule.onNodeWithText("Save").performScrollTo().performClick()
+        wait { m.user.subtitleKey == "good" && !m.settingUpSubtitles }
+        rule.runOnIdle { m.full = true }
+        rule.onNodeWithContentDescription("Subtitles").performClick(); rule.onNodeWithText("Search for subtitles").performClick()
+        wait { rule.onAllNodesWithText("Harbour.Lights.S01E02.HDTV").fetchSemanticsNodes().isNotEmpty() }
+        assertContains(sent.last(), "episode_number=2&languages=en&query=harbour+lights&season_number=1")
+        rule.onNodeWithText("Français").performClick()
+        wait { "languages=fr" in sent.last() && rule.onAllNodesWithText("Harbour.Lights.S01E02.HDTV").fetchSemanticsNodes().isNotEmpty() }
+        shot("phone-search-subtitles")
+        rule.onNodeWithText("Harbour.Lights.S01E02.HDTV").performClick()
+        wait { m.cues.singleOrNull()?.text == "Bonsoir" }
+        rule.runOnIdle { assertEquals("fr", m.user.searchLanguage); m.full = false }
+        files.stop()
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvSubtitleKey() {
+        val m = start(true)
+        rule.runOnIdle { m.go(Tab.SETTINGS); m.settingUpSubtitles = true }; shot("tv-key")
+        rule.runOnIdle { m.settingUpSubtitles = false; m.change { it.copy(subtitleKey = "good") }; m.watch(films[0], films) }
+        (RuntimeEnvironment.getApplication() as UltraApp).store.ask = Ask { _, _, _, _ -> Answer(200, """{"data":[]}""") }
+        rule.onNodeWithContentDescription("Subtitles").performClick(); rule.onNodeWithText("Search for subtitles").performClick()
+        rule.mainClock.advanceTimeBy(500); shot("tv-search-subtitles");
+        wait { rule.onAllNodes(hasText("Nothing found", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5000) { rule.onAllNodes(isFocused() and hasText("English")).fetchSemanticsNodes().isNotEmpty() }
+        shot("tv-search-subtitles")
+        rule.runOnIdle { m.full = false }
+    }
+
     @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvWelcome() { start(true, empty = true); shot("tv-welcome") }
 
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun phoneWelcome() { start(false, empty = true); shot("phone-welcome") }

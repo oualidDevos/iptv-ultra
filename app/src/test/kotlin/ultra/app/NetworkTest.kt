@@ -31,6 +31,17 @@ class NetworkTest {
         assertFails { get(base + entry.path) }
     }
 
+    @Test fun takesTheSubtitleKeyFromAPhone() {
+        var got = ""
+        val page = PhoneKey { k, u, p -> got = "$k,$u,$p"; if (k == "bad") "No" else null }
+        val at = "http://localhost:${page.port}${page.path}"
+        assertContains(get(at).second, SUBTITLE_KEY_PAGE)
+        assertContains(get(at, post = "key=&user=&pass=").second, "Enter the key first."); assertEquals("", got)
+        assertContains(get(at, post = "key=bad&user=&pass=").second, "role=\"alert\">No<")
+        assertContains(get(at, post = "key=abc&user=me&pass=x").second, "Subtitle search is ready"); assertEquals("abc,me,x", got)
+        page.stop()
+    }
+
     @Test fun passesStreamsOnToAChromecast() {
         val origin = LocalServer { r, reply ->
             when {
@@ -54,7 +65,7 @@ class NetworkTest {
 
     @Test fun everyTextIsTranslated() {
         val used = (File("src/main/kotlin/ultra/app").listFiles()!!.filter { it.name != "Words.kt" }.flatMap { f -> Regex("""tr\((?:if \([^)]*\) )?"((?:[^"\\]|\\.)*)"(?: else "((?:[^"\\]|\\.)*)")?""").findAll(f.readText()).flatMap { it.groupValues.drop(1) } } +
-            File("../core/src/main/kotlin/ultra/core/Xtream.kt").readText().let { t -> Regex("""Exception\("([^"]+)"""").findAll(t).map { it.groupValues[1] } } +
+            listOf("Xtream", "OpenSubtitles").joinToString("") { File("../core/src/main/kotlin/ultra/core/$it.kt").readText() }.let { t -> Regex("""Exception\("([^"]+)"""").findAll(t).map { it.groupValues[1] } } +
             Tab.entries.map { it.label } + listOf(ALL, FAVORITES, RECENT)).filter { it.isNotEmpty() }.map { it.replace("\\$", "$").replace("\\\"", "\"") }.toSet()
         assertTrue(used.size > 200)
         assertEquals(emptySet(), used - Words.all.keys)

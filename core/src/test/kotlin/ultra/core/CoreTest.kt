@@ -113,6 +113,40 @@ class CoreTest {
         assertEquals("Ça a été", Subtitles.decode("Ça a été".toByteArray(charset("windows-1252"))))
     }
 
+    @Test fun readsTitlesFromProviderNames() {
+        fun w(s: String) = OpenSubtitles.wanted(s)
+        assertEquals(Wanted("The Matrix", "1999"), w("FR - The Matrix (1999) [4K]"))
+        assertEquals(Wanted("Blade Runner 2049", "2017"), w("|EN| Blade Runner 2049 (2017)"))
+        assertEquals(Wanted("1917", ""), w("1917")); assertEquals(Wanted("1917", "2019"), w("4K - 1917 2019 MULTI HDR"))
+        assertEquals(Wanted("Amélie"), w("[VOSTFR] Amélie 1080p")); assertEquals(Wanted("UP"), w("UP")); assertEquals(Wanted("X-Men"), w("X-Men"))
+        assertEquals(Wanted("Dark", "", 1, 3), w("DE: Dark S01 E03 Gestern")); assertEquals(Wanted("الرسالة", "1976"), w("AR - الرسالة (1976)"))
+    }
+
+    @Test fun searchesOpenSubtitles() {
+        val sent = ArrayList<String>()
+        var code = 200
+        fun client(s: Session? = null) = OpenSubtitles("k", "A v1", s) { method, url, h, body ->
+            sent += "$method $url ${h["Api-Key"]} ${h["Authorization"]} $body"
+            Answer(code, when {
+                "/login" in url -> """{"token":"T","base_url":"vip-api.opensubtitles.com","status":200}"""
+                "/download" in url -> """{"link":"https://x/f.srt","remaining":4}"""
+                "year=" in url -> """{"data":[]}"""
+                else -> """{"data":[{"attributes":{"language":"fr","release":"A","download_count":3,"hearing_impaired":true,"files":[{"file_id":7}]}},{"attributes":{"language":"fr","release":null,"download_count":9,"files":[{"file_id":8,"file_name":"b.srt"}]}},{"attributes":{"files":[]}}]}"""
+            })
+        }
+        val list = client().search(Wanted("Harbour Lights", "2020", 1, 2), "fr")
+        assertEquals(listOf(Found(8, "fr", "b.srt", 9, false), Found(7, "fr", "A", 3, true)), list)
+        assertEquals("GET https://api.opensubtitles.com/api/v1/subtitles?episode_number=2&languages=fr&query=harbour+lights&season_number=1&year=2020 k null null", sent[0])
+        val s = client().login("u", "p")
+        assertEquals(Session("T", "vip-api.opensubtitles.com"), s)
+        assertEquals("https://x/f.srt" to 4, client(s).download(list[0]))
+        assertEquals("""POST https://vip-api.opensubtitles.com/api/v1/download k Bearer T {"file_id":8,"sub_format":"srt"}""", sent.last())
+        fun problem(c: Int, f: () -> Unit): String { code = c; return assertFailsWith<LoginException> { f() }.message!! }
+        assertContains(problem(403) { client().search(Wanted("a"), "fr") }, "key")
+        assertContains(problem(406) { client().download(list[0]) }, "today"); assertContains(problem(401) { client().download(list[0]) }, "anonymous")
+        code = 401; assertFailsWith<OpenSubtitles.SessionOver> { client(s).download(list[0]) }
+    }
+
     @Test fun findsPastProgrammes() {
         fun b(s: String) = java.util.Base64.getEncoder().encodeToString(s.toByteArray())
         fun row(t: String, start: Long, at: String) = """{"title":"${b(t)}","description":"${b("About $t")}","start":"$at","end":"x","start_timestamp":"$start","stop_timestamp":"${start + 1800}"}"""

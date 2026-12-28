@@ -15,11 +15,13 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import ultra.core.*
 
-const val USER_AGENT = "IptvUltra/0.6 (Android) ExoPlayer"
+const val USER_AGENT = "IptvUltra/0.7 (Android) ExoPlayer"
 
 class HttpException(val code: Int) : IOException("HTTP $code")
 
@@ -46,10 +48,43 @@ class Store(private val context: Context) {
     /** Reads a subtitle file of the person, and keeps it for the next time this film is watched. */
     fun importSubtitles(source: String, item: String, uri: Uri): List<Cue> {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytesCompat(MAX_SUBTITLES) } ?: throw IOException(tr("The file could not be opened."))
+        return keepSubtitles(source, item, bytes)
+    }
+
+    private fun keepSubtitles(source: String, item: String, bytes: ByteArray): List<Cue> {
         val cues = Subtitles.parse(Subtitles.decode(bytes))
         if (cues.isEmpty()) throw IOException(tr("There are no subtitles in that file. Choose an SRT, VTT or ASS file."))
         subtitleFile(source, item).apply { parentFile?.mkdirs() }.writeBytes(bytes)
         return cues
+    }
+
+    /** Lasts as long as the app runs; OpenSubtitles asks apps not to sign in for every download. */
+    private var session: Pair<String, Session>? = null
+
+    /** How OpenSubtitles is reached. Tests put their own answers here. */
+    internal var ask = Ask { method, url, headers, body ->
+        val r = Request.Builder().url(url).method(method, body?.toRequestBody("application/json".toMediaType()))
+        headers.forEach { (k, v) -> r.header(k, v) }
+        http.newCall(r.build()).execute().use { Answer(it.code, it.body.string()) }
+    }
+
+    private fun openSubtitles(u: UserState, signedIn: Boolean): OpenSubtitles {
+        fun client(s: Session?) = OpenSubtitles(u.subtitleKey, "IptvUltra v0.7", s, ask)
+        if (!signedIn || u.subtitleUser.isBlank()) return client(null)
+        val who = "${u.subtitleKey}/${u.subtitleUser}/${u.subtitlePassword}"
+        val s = session?.takeIf { it.first == who }?.second ?: client(null).login(u.subtitleUser, u.subtitlePassword).also { session = who to it }
+        return client(s)
+    }
+
+    /** Fails when the key or the login is wrong. */
+    fun checkSubtitleKey(u: UserState) { openSubtitles(u, false).search(Wanted("casablanca"), "en"); openSubtitles(u, true) }
+
+    fun findSubtitles(u: UserState, w: Wanted, language: String) = openSubtitles(u, false).search(w, language)
+
+    /** Downloads a subtitle and keeps it like a file the person opened. Also gives how many downloads are left today. */
+    fun fetchSubtitles(u: UserState, f: Found, source: String, item: String): Pair<List<Cue>, Int?> {
+        val (link, left) = try { openSubtitles(u, true).download(f) } catch (e: OpenSubtitles.SessionOver) { session = null; openSubtitles(u, true).download(f) }
+        return keepSubtitles(source, item, open(link) { it.readNBytesCompat(MAX_SUBTITLES) }) to left
     }
 
     fun subtitles(source: String, item: String): List<Cue> = subtitleFile(source, item).takeIf { it.exists() }?.let { Subtitles.parse(Subtitles.decode(it.readBytes())) }.orEmpty()
@@ -146,7 +181,7 @@ class Store(private val context: Context) {
 }
 
 fun explain(e: Throwable): String = when (e) {
-    is LoginException -> tr(e.template, if (e.detail == tr("expired")) tr("expired") else e.detail)
+    is LoginException -> tr(e.template, tr(e.detail))
     is HttpException -> when (e.code) {
         401, 403 -> tr("The server refused access (%s). Check the login, or whether the subscription is still active.", e.code)
         404 -> tr("Nothing was found at that address (404).")

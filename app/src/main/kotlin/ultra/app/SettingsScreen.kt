@@ -1,5 +1,7 @@
 package ultra.app
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +20,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -64,15 +67,7 @@ fun AddSource(m: Model) {
         }
     }
 
-    // A remote is slow to type with, so a TV also takes the playlist from a phone.
-    var address by remember { mutableStateOf<String?>(null) }
-    if (LocalTv.current) DisposableEffect(Unit) {
-        val entry = runCatching {
-            PhoneEntry { s -> runBlocking(Dispatchers.Main) { m.addSource(s) }.also { if (it == null) m.addingSource = false } }
-        }.getOrNull()
-        address = entry?.let { e -> lanAddress()?.let { "http://$it:${e.port}${e.path}" } }
-        onDispose { entry?.stop() }
-    }
+    val address = phonePage { PhoneEntry { s -> runBlocking(Dispatchers.Main) { m.addSource(s) }.also { if (it == null) m.addingSource = false } } }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         ColourBars(Modifier.fillMaxWidth(), if (welcome && address == null) 88.dp else 10.dp)
@@ -113,6 +108,65 @@ fun AddSource(m: Model) {
     }
 }
 
+/** A remote is slow to type with, so a TV also takes things from a phone. Gives the address of the page, on a TV with a network. */
+@Composable
+private fun phonePage(make: () -> PhonePage): String? {
+    var address by remember { mutableStateOf<String?>(null) }
+    if (LocalTv.current) DisposableEffect(Unit) {
+        val page = runCatching(make).getOrNull()
+        address = page?.let { e -> lanAddress()?.let { "http://$it:${e.port}${e.path}" } }
+        onDispose { page?.stop() }
+    }
+    return address
+}
+
+/** The key for OpenSubtitles, with the way to get one. */
+@Composable
+private fun SubtitleSetup(m: Model) {
+    val close = { m.settingUpSubtitles = false }
+    BackHandler(onBack = close)
+    val tv = LocalTv.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var key by remember { mutableStateOf(m.user.subtitleKey) }
+    var user by remember { mutableStateOf(m.user.subtitleUser) }
+    var pass by remember { mutableStateOf(m.user.subtitlePassword) }
+    var problem by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val back = remember { FocusRequester() }
+    if (tv) LaunchedEffect(Unit) { runCatching { back.requestFocus() } }
+    fun saved(result: String?) { if (result == null) { m.notice = tr("Subtitle search is ready"); close() } }
+    val address = phonePage { PhoneKey { k, u, p -> runBlocking(Dispatchers.Main) { m.setSubtitleKey(k, u, p).also(::saved) } } }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Row {
+            Column(Modifier.widthIn(max = 620.dp).weight(1f).padding(16.dp), Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconPress(Icons.Back, tr("Back to settings"), Modifier.focusRequester(back), onClick = close)
+                    T(tr("Subtitle search"), Modifier.padding(start = 8.dp), 22.sp, bold = true)
+                }
+                T(tr("Subtitles come from opensubtitles.com, which gives each person a free key. Create an account there, open the API consumers page, add a consumer with any name, turn on anonymous downloads, and copy its key."), color = Mute)
+                if (!tv) Action(tr("Get your key on opensubtitles.com")) {
+                    try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SUBTITLE_KEY_PAGE))) } catch (e: android.content.ActivityNotFoundException) { problem = SUBTITLE_KEY_PAGE }
+                }
+                Field(key, { key = it }, tr("OpenSubtitles API key"))
+                T(tr("Optional: your OpenSubtitles login, for more downloads per day."), Modifier.padding(top = 8.dp), color = Mute)
+                Field(user, { user = it }, tr("Username"))
+                Field(pass, { pass = it }, tr("Password"), secret = true, type = KeyboardType.Password, ime = ImeAction.Done)
+                if (problem.isNotBlank()) T(problem, color = Bars[0])
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Action(if (busy) tr("Checking the key") else tr("Save"), main = true, enabled = !busy) {
+                        if (key.isBlank()) problem = tr("Enter the key first.")
+                        else { busy = true; problem = ""; scope.launch { val r = m.setSubtitleKey(key, user, pass); busy = false; problem = r.orEmpty(); saved(r) } }
+                    }
+                    if (m.user.subtitleKey.isNotBlank()) Action(tr("Remove the key")) { m.change { it.copy(subtitleKey = "", subtitleUser = "", subtitlePassword = "") }; close() }
+                }
+            }
+            address?.let { PhonePanel(it) }
+        }
+    }
+}
+
 @Composable
 private fun PhonePanel(address: String) = Column(Modifier.width(300.dp).padding(top = 28.dp, end = 28.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
     T(tr("Easier with your phone"), size = 20.sp, bold = true)
@@ -137,6 +191,7 @@ fun SettingsScreen(m: Model) {
     /** With a PIN set, changing the locks needs it. */
     fun guarded(then: () -> Unit) { if (m.user.hasPin && !m.unlocked) m.pinAsk = then else then() }
 
+    if (m.settingUpSubtitles) return SubtitleSetup(m)
     if (managing) return ManageGroups(m) { managing = false }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -185,13 +240,17 @@ fun SettingsScreen(m: Model) {
             T(tr("Downloads"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             Action(tr("Movies and episodes on this device"), Icons.Download) { m.openDownloads = true }
 
+            T(tr("Subtitle search"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            T(if (m.user.subtitleKey.isBlank()) tr("Find subtitles while you watch, with a free OpenSubtitles key.") else tr("Ready. Press the subtitles button while a movie or episode plays."), color = Mute)
+            Action(if (m.user.subtitleKey.isBlank()) tr("Set it up") else tr("Change the key"), Icons.Subtitles) { m.settingUpSubtitles = true }
+
             T(tr("Language"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             Action(Words.names[m.user.language] ?: tr("Same as this device")) { language = true }
 
             T(tr("Playback"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             Switch(tr("Start with the last channel"), tr("Plays it as soon as the app opens"), m.user.startWithLastChannel) { on -> m.change { it.copy(startWithLastChannel = on) } }
             if (!LocalTv.current) Switch(tr("Keep playing in the background"), tr("Sound goes on when the screen is off"), m.user.keepPlayingInBackground) { on -> m.change { it.copy(keepPlayingInBackground = on) } }
-            T(tr("Iptv Ultra %s. A player only: it comes with no channels.", "0.6"), Modifier.padding(top = 18.dp), 14.sp, color = Mute)
+            T(tr("Iptv Ultra %s. A player only: it comes with no channels.", "0.7"), Modifier.padding(top = 18.dp), 14.sp, color = Mute)
         }
     }
     if (language) ChoiceDialog(tr("Language"), listOf(Choice(tr("Same as this device"), m.user.language.isEmpty()) { m.setLanguage("") }) + Words.names.map { (code, name) -> Choice(name, m.user.language == code) { m.setLanguage(code) } }) { language = false }
