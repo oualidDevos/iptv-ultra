@@ -1,0 +1,12 @@
+{
+ "tag_name": "v0.19",
+ "body": "- Phone and TV in sync: start a film on one and continue on the other. Favorites and watched marks too. Off until you turn it on under Settings, Phone and TV in sync, and say yes on the TV.\n- Connecting a phone: type a short code from the TV in the phone app instead of using the browser. The page no longer leads to the Play Store.",
+ "assets": [
+  {
+   "name": "iptv-ultra-0.19.apk",
+   "size": 4260824,
+   "digest": "sha256:a964b08569da75d4c33bcc92b4fe4f68d3ecb447496cea4f190b068aba5ec7bf",
+   "browser_download_url": "https://raw.githubusercontent.com/oualidDevos/iptv-ultra/app/iptv-ultra-0.19.apk"
+  }
+ ]
+}
