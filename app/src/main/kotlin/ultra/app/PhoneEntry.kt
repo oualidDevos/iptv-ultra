@@ -129,6 +129,21 @@ ${field(f, "key", tr("OpenSubtitles API key"))}
 ${field(f, "user", tr("Username"))}${field(f, "pass", tr("Password"))}"""
 }
 
+const val TMDB_KEY_PAGE = "https://www.themoviedb.org/settings/api"
+
+/** Takes the key for movie information. */
+class PhoneInfoKey(private val save: (String) -> String?) : PhonePage() {
+    override val title get() = tr("Movie information")
+    override val done get() = tr("Movie information is ready")
+    override val button get() = tr("Save")
+    override val wait get() = tr("Checking the key")
+
+    override fun submit(f: Map<String, String>) = if (f["key"].isNullOrBlank()) tr("Enter the key first.") else save(f["key"].orEmpty())
+
+    override fun fields(f: Map<String, String>) =
+        """<p><a href="$TMDB_KEY_PAGE" target="_blank" rel="noreferrer">${esc(tr("Get your key on themoviedb.org"))}</a></p>${field(f, "key", tr("TMDB API key"))}"""
+}
+
 private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
 fun hostOf(url: String) = url.substringAfter("://").substringBefore('/').substringBefore(':')

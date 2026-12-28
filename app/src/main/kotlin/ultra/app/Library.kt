@@ -65,12 +65,12 @@ private fun <T> LazyGridScope.suggested(picks: Picks, of: Map<String, T>, name: 
 
 /** The titles that suggestions are about, by id. */
 @Composable
-private fun <T> chosen(picks: Picks, all: List<T>, id: (T) -> String): Map<String, T> =
+internal fun <T> chosen(picks: Picks, all: List<T>, id: (T) -> String): Map<String, T> =
     remember(picks, all) { (picks.forYou + picks.because.flatMap { it.second + it.first }).pick(all, id).associateBy(id) }
 
 /** Gives the remote's focus back to the poster whose page was just closed. */
 @Composable
-private fun returning(m: Model, id: String): Modifier {
+internal fun returning(m: Model, id: String): Modifier {
     if (!LocalTv.current || m.lastOpened != id) return Modifier
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(80); runCatching { focus.requestFocus() }; m.lastOpened = "" }

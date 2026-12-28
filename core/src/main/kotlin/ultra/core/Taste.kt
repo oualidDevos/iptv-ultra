@@ -96,7 +96,22 @@ class Taste(all: List<Title>) {
         return best(listOf(seed), setOf(id), setOf(clean(e.title.name)), 15, false, 0)
     }
 
+    /** The titles that have one of these [names], in that order, in the language of title [near] where names tell it. */
+    fun named(names: List<String>, near: String): List<String> {
+        val region = byId[near]?.region.orEmpty()
+        val keys = names.map(::nameKey).filter { it.isNotEmpty() }.withIndex().associate { it.value to it.index }
+        // Taking a name apart is slow, so first a quick look at one word of each.
+        val words = names.map { n -> n.split(' ').maxBy { it.length } }.filter { it.isNotEmpty() }.distinct()
+        return entries.filter { e -> (region.isEmpty() || e.region.isEmpty() || e.region == region) && words.any { e.title.name.contains(it, true) } }
+            .mapNotNull { e -> keys[nameKey(clean(e.title.name))]?.let { it to e } }
+            .sortedBy { it.first }.distinctBy { it.first }.map { it.second.title.id }.filter { it != near }
+    }
+
     companion object {
+        /** The newest titles, without other copies of one title. */
+        fun <T> newest(all: List<T>, added: (T) -> Long, name: (T) -> String, count: Int = 20): List<T> =
+            all.filter { added(it) > 0 }.sortedByDescending(added).asSequence().take(count * 5).distinctBy { clean(name(it)) }.take(count).toList()
+
         private const val FEW = 3
         private val between = Regex("[,/|&;]")
         private val prefix = Regex("""^\W*([A-Za-z]{2,3})\s*[|:\-•\]]""")

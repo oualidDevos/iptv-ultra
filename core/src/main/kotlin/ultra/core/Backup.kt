@@ -62,6 +62,7 @@ fun UserState.plus(b: Backup, newId: () -> String): Merged {
         hiddenGroups = hiddenGroups + other.hiddenGroups.moved(),
         lockedGroups = if (pin) other.lockedGroups.moved().toSet() else lockedGroups,
         pinHash = if (pin) other.pinHash else pinHash, pinSalt = if (pin) other.pinSalt else pinSalt,
+        tmdbKey = tmdbKey.ifBlank { other.tmdbKey },
         subtitleKey = subtitleKey.ifBlank { other.subtitleKey },
         subtitleUser = if (subtitleKey.isBlank()) other.subtitleUser else subtitleUser,
         subtitlePassword = if (subtitleKey.isBlank()) other.subtitlePassword else subtitlePassword,

@@ -1,5 +1,7 @@
 package ultra.app
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,6 +14,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -24,7 +27,7 @@ private fun Head(name: String, group: String, poster: String, d: Details?, back:
     if (d != null && d.backdrop.isNotBlank() && !LocalTv.current)
         AsyncImage(d.backdrop, null, Modifier.fillMaxWidth().padding(bottom = 14.dp).aspectRatio(16f / 9f).background(Panel, Round), contentScale = ContentScale.Crop)
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Logo(name, poster, Modifier.width(if (LocalTv.current) 150.dp else 120.dp).aspectRatio(2f / 3f), 18.sp, poster = true)
+        Logo(name, poster.ifBlank { d?.poster.orEmpty() }, Modifier.width(if (LocalTv.current) 150.dp else 120.dp).aspectRatio(2f / 3f), 18.sp, poster = true)
         Column(Modifier.weight(1f), Arrangement.spacedBy(7.dp)) {
             Row {
                 IconPress(Icons.Back, back, onClick = onBack)
@@ -42,7 +45,29 @@ private fun Head(name: String, group: String, poster: String, d: Details?, back:
 private fun About(d: Details) = Column(Modifier.widthIn(max = 720.dp), Arrangement.spacedBy(10.dp)) {
     if (d.about.isNotBlank()) T(d.about, size = 17.sp)
     if (d.director.isNotBlank()) Fact(tr("Director"), d.director)
-    if (d.cast.isNotBlank()) Fact(tr("Cast"), d.cast)
+    if (d.people.isNotEmpty()) {
+        T(tr("Cast"), size = 14.sp, color = Mute)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(d.people) { p ->
+                Column(Modifier.width(84.dp), Arrangement.spacedBy(4.dp)) {
+                    Logo(p.name, p.photo, Modifier.fillMaxWidth().aspectRatio(0.8f), 22.sp, crop = true)
+                    T(p.name, size = 14.sp, lines = 2)
+                    if (p.role.isNotBlank()) T(p.role, size = 13.sp, color = Mute, lines = 2)
+                }
+            }
+        }
+    } else if (d.cast.isNotBlank()) Fact(tr("Cast"), d.cast)
+}
+
+@Composable
+private fun Trailer(m: Model, d: Details?) {
+    val context = LocalContext.current
+    if (d == null || d.trailer.isBlank()) return
+    Action(tr("Trailer"), Icons.Film) {
+        m.playback.player.pause()
+        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=${d.trailer}"))) }
+        catch (e: android.content.ActivityNotFoundException) { m.notice = tr("This device has no app to show the trailer.") }
+    }
 }
 
 @Composable
@@ -55,10 +80,12 @@ fun FilmPage(m: Model, film: Item) {
     var loading by remember(film.id) { mutableStateOf(true) }
     LaunchedEffect(film.id) {
         try { details = m.details(film) } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = explain(e) }
+        if (details?.about?.isNotBlank() == true) loading = false
+        details = m.richer(film, details)
         loading = false
     }
     var alike by remember(film.id) { mutableStateOf(emptyList<Item>()) }
-    LaunchedEffect(film.id, loading) { if (!loading) alike = m.like(film, details?.genre.orEmpty()) }
+    LaunchedEffect(film.id, loading, details) { if (!loading) alike = m.like(film, details) }
     val play = remember { FocusRequester() }
     if (LocalTv.current) LaunchedEffect(film.id) { runCatching { play.requestFocus() } }
     val at = m.user.position(film.id)
@@ -70,6 +97,7 @@ fun FilmPage(m: Model, film: Item) {
                     Action(if (at != null) tr("Continue from %s", duration(at.at)) else tr("Play"), Icons.Play, Modifier.focusRequester(play), main = true) { m.watch(film) }
                     if (at != null) Action(tr("Start over")) { m.watch(film, startOver = true) }
                     m.user.isFinished(film.id).let { on -> Action(if (on) tr("Mark as not watched") else tr("Mark as watched"), Icons.Eye) { m.change { it.finish(listOf(film.id), !on) } } }
+                    Trailer(m, details)
                     if (m.downloads.canSave(film)) m.download(film).let { d ->
                         Action(if (d == null) tr("Download") else d.words(), if (d?.status == DownloadStatus.DONE) Icons.Check else Icons.Download) { if (d == null) m.save(film) else m.openDownloads = true }
                     }
@@ -100,11 +128,12 @@ fun SeriesPage(m: Model, s: Series) {
         problem = ""
         try {
             loaded = m.episodes(s)
+            loaded = loaded?.let { (d, l) -> m.richer(s, d) to l }
             if (loaded?.second.isNullOrEmpty()) problem = tr("The provider lists no episodes for this series.")
         } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = explain(e) }
     }
     var alike by remember(s.id) { mutableStateOf(emptyList<Series>()) }
-    LaunchedEffect(s.id, loaded) { alike = m.like(s, loaded?.first?.genre.orEmpty()) }
+    LaunchedEffect(s.id, loaded) { alike = m.like(s, loaded?.first) }
     val episodes = loaded?.second.orEmpty()
     val seasons = remember(episodes) { episodes.map { it.season }.distinct() }
     val next = remember(episodes, m.user) { m.user.nextEpisode(episodes) }
@@ -118,10 +147,13 @@ fun SeriesPage(m: Model, s: Series) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Head(s.name, s.group, s.poster, loaded?.first, tr("Back to all series"), m.user.isFavorite(s.id), { m.change { it.toggleFavorite(s.id) } }) { m.openSeries = null } }
         if (next != null) item {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Action(
                 tr(if (begun) "Continue season %1\$s, episode %2\$s" else "Play season %1\$s, episode %2\$s", next.season, next.number), Icons.Play,
                 Modifier.padding(vertical = 8.dp).focusRequester(play), main = true,
             ) { m.watch(next.item, all) }
+            Box(Modifier.padding(vertical = 8.dp)) { Trailer(m, loaded?.first) }
+            }
         }
         val d = (loaded?.first ?: Details()).let { if (it.about.isBlank()) it.copy(about = s.plot) else it }
         if ((d.about + d.cast + d.director).isNotBlank()) item { Box(Modifier.padding(bottom = 8.dp)) { About(d) } }
@@ -172,7 +204,7 @@ fun SeriesPage(m: Model, s: Series) {
 /** What the player shows about the film, episode or programme that is on. */
 suspend fun aboutPlaying(m: Model, item: Item): Pair<String, String> = when (item.kind) {
     Kind.LIVE -> m.programme(item).let { (it?.title ?: item.name) to it?.about.orEmpty() }
-    Kind.MOVIE -> item.name to runCatching { m.details(item) }.getOrNull()?.about.orEmpty()
+    Kind.MOVIE -> item.name to m.facts(item)?.about.orEmpty()
     Kind.EPISODE -> item.name to m.seriesOf(item)?.let { s ->
         runCatching { m.episodes(s) }.getOrNull()?.let { (d, l) -> l.firstOrNull { it.item.id == item.id }?.about.orEmpty().ifBlank { d.about } } ?: s.plot
     }.orEmpty()

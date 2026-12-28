@@ -79,7 +79,7 @@ class NetworkTest {
 
     @Test fun everyTextIsTranslated() {
         val used = (File("src/main/kotlin/ultra/app").listFiles()!!.filter { it.name != "Words.kt" }.flatMap { f -> Regex("""tr\((?:if \([^)]*\) )?"((?:[^"\\]|\\.)*)"(?: else "((?:[^"\\]|\\.)*)")?""").findAll(f.readText()).flatMap { it.groupValues.drop(1) } } +
-            listOf("Xtream", "OpenSubtitles").joinToString("") { File("../core/src/main/kotlin/ultra/core/$it.kt").readText() }.let { t -> Regex("""Exception\("([^"]+)"""").findAll(t).map { it.groupValues[1] } } +
+            listOf("Xtream", "OpenSubtitles", "Tmdb").joinToString("") { File("../core/src/main/kotlin/ultra/core/$it.kt").readText() }.let { t -> Regex("""Exception\("([^"]+)"""").findAll(t).map { it.groupValues[1] } } +
             Tab.entries.map { it.label } + listOf(ALL, FAVORITES, RECENT)).filter { it.isNotEmpty() }.map { it.replace("\\$", "$").replace("\\\"", "\"") }.toSet()
         assertTrue(used.size > 200)
         assertEquals(emptySet(), used - Words.all.keys)

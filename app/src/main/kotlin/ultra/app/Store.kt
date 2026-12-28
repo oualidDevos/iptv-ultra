@@ -21,7 +21,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import ultra.core.*
 
-const val VERSION = "0.11"
+const val VERSION = "0.12"
 const val USER_AGENT = "IptvUltra/$VERSION (Android) ExoPlayer"
 
 class HttpException(val code: Int) : IOException("HTTP $code")
@@ -58,6 +58,28 @@ class Store(private val context: Context) {
         subtitleFile(source, item).apply { parentFile?.mkdirs() }.writeBytes(bytes)
         return cues
     }
+
+    // Movie information. TMDB lets apps keep it for up to six months.
+
+    private var extras: MutableMap<String, Extra>? = null
+    private val extrasType = MapSerializer(String.serializer(), Extra.serializer())
+
+    private fun <T> extras(use: (MutableMap<String, Extra>) -> T): T = synchronized(extrasType) { use(extras ?: (read("tmdb.json", extrasType).orEmpty().toMutableMap()).also { extras = it }) }
+
+    fun extra(key: String, language: String, name: String, series: Boolean, known: Int): Extra {
+        val k = "$series/$language/${if (known > 0) "$known" else name}"
+        val now = System.currentTimeMillis()
+        extras { it[k] }?.takeIf { now - it.at < (if (it.id == 0) 7 else 60) * 24 * HOUR }?.let { return it }
+        val e = Tmdb(key, language, ask).find(name, series, known).copy(at = now)
+        extras { all ->
+            all[k] = e
+            if (all.size > 400) all.entries.sortedBy { it.value.at }.take(100).forEach { all.remove(it.key) }
+            runCatching { write("tmdb.json", extrasType, all) }
+        }
+        return e
+    }
+
+    fun checkTmdbKey(key: String) = Tmdb(key, "en", ask).check()
 
     /** Lasts as long as the app runs; OpenSubtitles asks apps not to sign in for every download. */
     private var session: Pair<String, Session>? = null

@@ -147,6 +147,8 @@ class Xtream(server: String, private val user: String, private val pass: String,
             o.first("plot", "description", "overview"), o.first("genre"), o.first("cast", "actors"), o.first("director"),
             o.first("releasedate", "releaseDate", "release_date", "year"),
             o.first("rating").takeIf { (it.toDoubleOrNull() ?: 0.0) > 0 }.orEmpty(), o.length(), backdrop.takeIf { it.startsWith("http") }.orEmpty(),
+            trailer = o.str("youtube_trailer").let { t -> video.find(t)?.groupValues?.get(1) ?: t.takeIf(videoId::matches) }.orEmpty(),
+            tmdb = o.first("tmdb_id", "tmdb").toIntOrNull() ?: 0,
         )
     }
 
@@ -155,7 +157,7 @@ class Xtream(server: String, private val user: String, private val pass: String,
         val clock = str("duration").split(':').map { it.toIntOrNull() }
         val minutes = str("duration_secs").toIntOrNull()?.div(60)?.takeIf { it > 0 }
             ?: if (clock.size == 3 && null !in clock) clock[0]!! * 60 + clock[1]!! else 0
-        return when { minutes <= 0 -> ""; minutes < 60 -> "$minutes min"; else -> "${minutes / 60} h ${minutes % 60} min" }
+        return span(minutes)
     }
 
     /** Without names for the groups, the content is still worth having. */
@@ -215,6 +217,8 @@ class Xtream(server: String, private val user: String, private val pass: String,
     private fun text(url: String) = fetch.open(url) { it.bufferedReader().readText() }
 
     companion object {
+        private val videoId = Regex("[\\w-]{11}")
+        private val video = Regex("""(?:v=|youtu\.be/|embed/)([\w-]{11})""")
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
         /** Accepts "host:8080", a full address, or a pasted get.php / player_api.php link. */

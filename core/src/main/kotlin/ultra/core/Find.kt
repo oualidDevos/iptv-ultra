@@ -3,7 +3,7 @@ package ultra.core
 import java.text.Normalizer
 
 private val marks = Regex("\\p{Mn}+")
-private fun plain(s: String) = if (s.all { it.code < 128 }) s else marks.replace(Normalizer.normalize(s, Normalizer.Form.NFD), "")
+internal fun plain(s: String) = if (s.all { it.code < 128 }) s else marks.replace(Normalizer.normalize(s, Normalizer.Form.NFD), "")
 
 /** Says whether a name has every word of [query], in any order. Capitals and accents don't matter. */
 fun finder(query: String): (String) -> Boolean {

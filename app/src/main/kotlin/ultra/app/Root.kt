@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
 import ultra.core.Reminder
 
 private val icons = mapOf(
-    Tab.LIVE to Icons.Tv, Tab.GUIDE to Icons.Guide, Tab.FILMS to Icons.Film,
+    Tab.HOME to Icons.Home, Tab.LIVE to Icons.Tv, Tab.GUIDE to Icons.Guide, Tab.FILMS to Icons.Film,
     Tab.SERIES to Icons.Series, Tab.SEARCH to Icons.Search, Tab.SETTINGS to Icons.Settings,
 )
 
@@ -42,8 +42,8 @@ fun Root(m: Model, pip: (() -> Unit)?) = CompositionLocalProvider(LocalLayoutDir
         m.full && playing -> PlayerScreen(m, pip)
         m.user.sources.isEmpty() || m.addingSource -> AddSource(m)
         else -> {
-            BackHandler(m.openDownloads || m.openArchive != null || m.openFilm != null || m.openSeries != null || m.tab != Tab.LIVE) {
-                if (m.openDownloads) m.openDownloads = false else if (m.openArchive != null) m.openArchive = null else if (m.openFilm != null) m.openFilm = null else if (m.openSeries != null) m.openSeries = null else m.tab = Tab.LIVE
+            BackHandler(m.openDownloads || m.openArchive != null || m.openFilm != null || m.openSeries != null || m.tab != Tab.HOME) {
+                if (m.openDownloads) m.openDownloads = false else if (m.openArchive != null) m.openArchive = null else if (m.openFilm != null) m.openFilm = null else if (m.openSeries != null) m.openSeries = null else m.tab = Tab.HOME
             }
             if (wide) Row(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Rail(m)
@@ -107,6 +107,7 @@ private fun Screen(m: Model, wide: Boolean, kept: SaveableStateHolder) {
 
 @Composable
 private fun TabScreen(m: Model, wide: Boolean) = when (m.tab) {
+    Tab.HOME -> HomeScreen(m, wide)
     Tab.LIVE -> LiveScreen(m, wide)
     Tab.GUIDE -> GuideScreen(m, wide)
     Tab.FILMS -> FilmsScreen(m)
@@ -129,7 +130,8 @@ private fun Rail(m: Model) = Column(Modifier.width(148.dp).fillMaxHeight().backg
 @Composable
 private fun BottomBar(m: Model) = Column(Modifier.background(Panel)) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp)) {
-        Tab.entries.forEach { t ->
+        // Settings opens from the Home screen, to leave room for the rest.
+        (Tab.entries - Tab.SETTINGS).forEach { t ->
             Press({ m.go(t) }, Modifier.weight(1f).height(54.dp), active = m.tab == t, pad = PaddingValues(0.dp), align = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     val c = if (m.tab == t) LocalInk.current else Mute

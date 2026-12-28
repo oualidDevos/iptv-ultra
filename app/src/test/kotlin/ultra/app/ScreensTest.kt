@@ -42,7 +42,7 @@ class ScreensTest {
         rule.setContent { CompositionLocalProvider(LocalTv provides tv) { Root(m, null) } }
         rule.waitUntil(5000) { m.ready }
         if (!empty) rule.runOnIdle {
-            m.show(UserState(listOf(Source("s", "My TV", SourceType.TEST))).toggleFavorite("c2").remember(films[1], 40_000, 100_000, 1), Library(live, films, series, updatedAt = 1), guide, time)
+            m.show(UserState(listOf(Source("s", "My TV", SourceType.TEST))).toggleFavorite("c2").remember(films[1], 40_000, 100_000, 1), Library(live, films, series, updatedAt = 1), guide, time); m.tab = Tab.LIVE
         }
         return m
     }
@@ -75,12 +75,12 @@ class ScreensTest {
         rule.onNodeWithText("Series").performClick(); rule.onNodeWithContentDescription("Harbour Lights").performClick(); shot("phone-series")
         rule.onNodeWithText("Search").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("night"); rule.mainClock.advanceTimeBy(500); shot("phone-search")
-        rule.onNodeWithText("Settings").performClick(); shot("phone-settings")
+        rule.runOnIdle { m.go(Tab.SETTINGS) }; shot("phone-settings")
     }
 
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun organise() {
         val m = start(false)
-        rule.onNodeWithText("Settings").performClick()
+        rule.runOnIdle { m.go(Tab.SETTINGS) }
         rule.onNodeWithText("Choose groups").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("spo")
         rule.onNodeWithText("Hide these 1").performClick()
@@ -111,7 +111,7 @@ class ScreensTest {
         rule.runOnIdle { m.setLanguage("fr") }; shot("fr-settings")
         rule.runOnIdle { m.openDownloads = true }; shot("fr-downloads")
         rule.runOnIdle { m.setLanguage(""); m.go(Tab.LIVE) }
-        rule.onNodeWithText("Settings").assertExists()
+        rule.onNodeWithText("Live").assertExists()
     }
 
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun reminderAndSubtitles() {
@@ -284,6 +284,63 @@ class ScreensTest {
     }
 
     @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvSuggestsFilms() { suggestions(true); shot("tv-suggestions") }
+
+    /** Stands in for the pictures and for TMDB. */
+    private fun tmdb() {
+        coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(RuntimeEnvironment.getApplication()).components {
+            add(coil3.intercept.Interceptor { c -> coil3.request.SuccessResult(coil3.ColorImage(if ("w1280" in "${c.request.data}") 0xFF55708A.toInt() else 0xFF8A6A55.toInt(), 160, 90), c.request, coil3.decode.DataSource.MEMORY) })
+        }.build())
+        (RuntimeEnvironment.getApplication() as UltraApp).store.ask = Ask { _, url, _, _ ->
+            if ("api_key=good" !in url) Answer(401, "{}")
+            else if ("/search/" in url) Answer(200, """{"results":[{"id":5,"title":"${java.net.URLDecoder.decode(url.substringAfter("query=").substringBefore('&'), "UTF-8")}"}]}""")
+            else Answer(200, """{"id":5,"overview":"A keeper returns to a harbour that has changed, and finds a letter nobody was meant to read.","genres":[{"name":"Drama"},{"name":"Mystery"}],"release_date":"2021-03-04","runtime":104,"vote_average":7.36,"poster_path":"/p.jpg","backdrop_path":"/b.jpg",
+"credits":{"cast":[{"name":"Amal Idrissi","character":"Nora","profile_path":"/a.jpg"},{"name":"Jean Marchal","character":"The keeper"}],"crew":[{"job":"Director","name":"Lina Farouk"}]},"videos":{"results":[{"site":"YouTube","type":"Trailer","key":"abcdefghijk","iso_639_1":"en"}]},"recommendations":{"results":[{"title":"Red Valley"}]}}""")
+        }
+    }
+    private fun home(tv: Boolean): Model {
+        tmdb()
+        val m = suggestions(tv)
+        rule.runOnIdle {
+            m.show(m.user.remember(series[0].episodes[1].item, 40_000, 100_000, 9).toggleFavorite("s1"), m.library.copy(movies = m.library.movies.mapIndexed { i, f -> f.copy(added = i + 1L) }), guide, time)
+            m.go(Tab.HOME)
+        }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
+        wait { m.feature != null && m.newFilms.size > 3 }
+        return m
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun homeAndMovieInformation() {
+        val m = home(false); shot("phone-home")
+        rule.onNodeWithText("Continue watching").assertExists(); rule.onNodeWithText("On now").assertExists()
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.runOnIdle { m.settingUpInfo = true }; shot("phone-info-key")
+        rule.onNodeWithContentDescription("TMDB API key").performTextInput("bad"); rule.onNodeWithText("Save").performScrollTo().performClick()
+        wait { rule.onAllNodesWithText("TMDB did not accept the key.").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("TMDB API key").performTextReplacement(" good "); rule.onNodeWithText("Save").performScrollTo().performClick()
+        wait { m.user.tmdbKey == "good" && !m.settingUpInfo }
+        rule.runOnIdle { m.go(Tab.HOME) }
+        wait { rule.onAllNodes(hasText("A keeper", substring = true)).fetchSemanticsNodes().isNotEmpty() }; shot("phone-home-info")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
+        wait { m.filmPicks.because.firstOrNull()?.second?.first() == "n4" }
+        rule.runOnIdle { m.open(films[0], films) }
+        wait { rule.onAllNodesWithText("Trailer").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Rated 7.4", substring = true).assertExists(); shot("phone-film-info")
+        rule.onNodeWithText("Trailer").performClick()
+        assertEquals("https://www.youtube.com/watch?v=abcdefghijk", org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity?.dataString)
+        rule.runOnIdle { m.showSeries(series[0]); m.openFilm = null }; shot("phone-series-info")
+        rule.runOnIdle { m.setLanguage("ar"); m.go(Tab.HOME) }; shot("ar-home"); rule.runOnIdle { m.setLanguage(""); m.go(Tab.SETTINGS) }
+        rule.onNodeWithText("Movie information").performScrollTo(); shot("phone-settings-info")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvHome() {
+        val m = home(true); rule.runOnIdle { m.change { it.copy(tmdbKey = "good") } }
+        wait { rule.onAllNodes(hasText("A keeper", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5000) { rule.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty() }; shot("tv-home")
+        fun press(k: Key) { rule.onAllNodes(isFocused()).onFirst().performKeyInput { pressKey(k) }; repeat(3) { rule.mainClock.advanceTimeBy(200); rule.waitForIdle() } }
+        press(Key.DirectionDown); press(Key.DirectionDown); shot("tv-home-down")
+        press(Key.Enter); rule.runOnIdle { assertEquals(Kind.LIVE, m.playback.item?.kind); assertTrue(m.full); m.full = false }
+        rule.runOnIdle { m.open(films[0], films) }; wait { rule.onAllNodesWithText("Trailer").fetchSemanticsNodes().isNotEmpty() }; shot("tv-film-info")
+    }
 
     @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvWelcome() { start(true, empty = true); shot("tv-welcome") }
 

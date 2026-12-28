@@ -133,7 +133,7 @@ fun Glyph(icon: ImageVector, size: Dp = 24.dp, color: Color = LocalInk.current) 
 
 /** A channel's logo, or a flat tile with its initials when it has none or it can't be loaded. */
 @Composable
-fun Logo(name: String, url: String, modifier: Modifier = Modifier, textSize: TextUnit = 17.sp, poster: Boolean = false) {
+fun Logo(name: String, url: String, modifier: Modifier = Modifier, textSize: TextUnit = 17.sp, poster: Boolean = false, crop: Boolean = poster) {
     var loaded by remember(url) { mutableStateOf(false) }
     val color = Bars[(name.fold(7) { h, c -> (h * 131 + c.code) % 9973 }) % Bars.size]
     Box(modifier.clip(RoundedCornerShape(4.dp)).background(if (loaded) Raised else color), Alignment.Center) {
@@ -143,8 +143,8 @@ fun Logo(name: String, url: String, modifier: Modifier = Modifier, textSize: Tex
             textSize, bold = true, color = if (color.luminance() > 0.3f) Dark else Ink, lines = if (poster) 5 else 1,
         )
         if (url.isNotBlank()) AsyncImage(
-            url, null, Modifier.fillMaxSize().then(if (poster) Modifier else Modifier.padding(3.dp)),
-            onSuccess = { loaded = true }, contentScale = if (poster) ContentScale.Crop else ContentScale.Fit,
+            url, null, Modifier.fillMaxSize().then(if (crop) Modifier else Modifier.padding(3.dp)),
+            onSuccess = { loaded = true }, contentScale = if (crop) ContentScale.Crop else ContentScale.Fit,
         )
     }
 }
@@ -221,6 +221,10 @@ fun Field(
 }
 
 object Icons {
+    /** The logo of TMDB, which it asks apps to show. From simple-icons (CC0). */
+    val Tmdb = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+        .addPath(addPathNodes("M6.62 12a2.291 2.291 0 0 1 2.292-2.295h-.013A2.291 2.291 0 0 1 11.189 12a2.291 2.291 0 0 1-2.29 2.291h.013A2.291 2.291 0 0 1 6.62 12zm10.72-4.062h4.266a2.291 2.291 0 0 0 2.29-2.291 2.291 2.291 0 0 0-2.29-2.296H17.34a2.291 2.291 0 0 0-2.291 2.296 2.291 2.291 0 0 0 2.29 2.29zM2.688 20.645h8.285a2.291 2.291 0 0 0 2.291-2.292 2.291 2.291 0 0 0-2.29-2.295H2.687a2.291 2.291 0 0 0-2.291 2.295 2.291 2.291 0 0 0 2.29 2.292zm10.881-6.354h.81l1.894-4.586H15.19l-1.154 3.008h-.013l-1.135-3.008h-1.154zm4.208 0h1.011V9.705h-1.011zm2.878 0h3.235v-.93h-2.223v-.933h1.99v-.934h-1.99v-.855h2.107v-.934h-3.112zM1.31 7.941h1.01V4.247h1.31v-.895H0v.895h1.31zm3.747 0h1.011V5.959h1.958v1.984h1.011v-4.59h-1.01v1.711H6.061V3.351H5.057zm5.348 0h3.242v-.933H11.41v-.934h1.99v-.933h-1.99v-.856h2.107v-.934h-3.112zM.162 14.296h1.005v-3.52h.013l1.167 3.52h.765l1.206-3.52h.013v3.52h1.011v-4.59H3.82L2.755 12.7h-.013L1.686 9.705H.156zm14.534 6.353h1.641a3.188 3.188 0 0 0 .98-.149 2.531 2.531 0 0 0 .824-.437 2.123 2.123 0 0 0 .567-.713 2.193 2.193 0 0 0 .223-.983 2.399 2.399 0 0 0-.218-1.07 1.958 1.958 0 0 0-.586-.716 2.405 2.405 0 0 0-.873-.392 4.349 4.349 0 0 0-1.046-.13h-1.519zm1.013-3.656h.596a2.26 2.26 0 0 1 .606.08 1.514 1.514 0 0 1 .503.244 1.167 1.167 0 0 1 .34.412 1.28 1.28 0 0 1 .13.587 1.546 1.546 0 0 1-.13.658 1.127 1.127 0 0 1-.347.433 1.41 1.41 0 0 1-.518.238 2.797 2.797 0 0 1-.649.07h-.538zm4.686 3.656h1.88a2.997 2.997 0 0 0 .613-.064 1.735 1.735 0 0 0 .554-.214 1.221 1.221 0 0 0 .402-.39 1.105 1.105 0 0 0 .155-.606 1.188 1.188 0 0 0-.071-.415 1.01 1.01 0 0 0-.204-.34 1.087 1.087 0 0 0-.317-.24 1.297 1.297 0 0 0-.413-.13v-.012a1.203 1.203 0 0 0 .575-.366.962.962 0 0 0 .216-.648 1.081 1.081 0 0 0-.149-.603 1.022 1.022 0 0 0-.389-.354 1.673 1.673 0 0 0-.54-.169 4.463 4.463 0 0 0-.6-.041h-1.712zm1.011-3.734h.687a1.4 1.4 0 0 1 .24.022.748.748 0 0 1 .22.075.432.432 0 0 1 .16.147.418.418 0 0 1 .061.236.47.47 0 0 1-.055.233.433.433 0 0 1-.146.156.62.62 0 0 1-.204.084 1.058 1.058 0 0 1-.23.026h-.745zm0 1.835h.765a1.96 1.96 0 0 1 .266.02 1.015 1.015 0 0 1 .26.07.519.519 0 0 1 .204.152.406.406 0 0 1 .08.26.481.481 0 0 1-.06.253.519.519 0 0 1-.16.168.62.62 0 0 1-.217.09 1.155 1.155 0 0 1-.237.027H21.4z"), fill = SolidColor(Color.White)).build()
+
     private fun line(d: String, filled: Boolean = false, mirror: Boolean = false) = ImageVector.Builder(autoMirror = mirror, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
         .addPath(
             addPathNodes(d), fill = if (filled) SolidColor(Color.White) else null, stroke = SolidColor(Color.White),
@@ -228,6 +232,7 @@ object Icons {
         ).build()
 
     private const val STAR = "M12 3.4l2.6 5.5 6 0.8-4.4 4.2 1.1 6L12 17l-5.3 2.9 1.1-6L3.4 9.7l6-0.8z"
+    val Home = line("M4 11l8-7 8 7 M6.5 9v11h11V9")
     val Tv = line("M3 5h18v12H3z M8 21h8")
     val Guide = line("M4 5h16 M4 12h8 M16 12h4 M4 19h4 M12 19h8")
     val Film = line("M4 4h16v16H4z M9 4v16 M15 4v16 M4 9h5 M4 15h5 M15 9h5 M15 15h5")

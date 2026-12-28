@@ -20,7 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ultra.core.*
 
-enum class Tab(val label: String) { LIVE("Live"), GUIDE("Guide"), FILMS("Movies"), SERIES("Series"), SEARCH("Search"), SETTINGS("Settings") }
+enum class Tab(val label: String) { HOME("Home"), LIVE("Live"), GUIDE("Guide"), FILMS("Movies"), SERIES("Series"), SEARCH("Search"), SETTINGS("Settings") }
 
 const val ALL = "All"
 const val FAVORITES = "Favorites"
@@ -47,7 +47,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     var notice by mutableStateOf("")
     var now by mutableLongStateOf(System.currentTimeMillis()); private set
 
-    var tab by mutableStateOf(Tab.LIVE)
+    var tab by mutableStateOf(Tab.HOME)
     var group by mutableStateOf(ALL)
     /** What is typed to narrow down the categories and the list on screen, or null while that is closed. */
     var filter by mutableStateOf<String?>(null)
@@ -87,6 +87,10 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     /** Suggestions. Kept above [init], which starts filling them. */
     var filmPicks by mutableStateOf(Picks()); private set
     var seriesPicks by mutableStateOf(Picks()); private set
+    var newFilms by mutableStateOf(emptyList<Item>()); private set
+    var newSeries by mutableStateOf(emptyList<Series>()); private set
+    /** The film at the top of the Home screen. */
+    var feature by mutableStateOf<Item?>(null); private set
     private val saving = Mutex()
     private var loading: Job? = null
 
@@ -123,7 +127,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
             Words.use(user.language)
             loadSource()
             ready = true
-            if (user.startWithLastChannel && playback.item == null) channels(RECENT).firstOrNull()?.let { play(it, live) }
+            if (user.startWithLastChannel && playback.item == null) channels(RECENT).firstOrNull()?.let { tab = Tab.LIVE; play(it, live) }
         }
         scope.launch { suggest() }
         scope.launch { while (true) { delay(20_000); now = System.currentTimeMillis() } }
@@ -131,23 +135,65 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
 
     // Suggestions
 
-    private data class Tastes(val films: List<Item>, val series: List<Series>, val watched: List<String>, val liked: List<String>, val on: Boolean)
+    private data class Tastes(val films: List<Item>, val series: List<Series>, val watched: List<String>, val liked: List<String>, val on: Boolean, val key: String, val language: String)
 
-    private suspend fun suggest() = snapshotFlow { user.let { u -> Tastes(films, series, u.watchedTitles(), u.favorites.filter { it.startsWith("${u.source?.id}/") }.map { it.substringAfter('/') }, u.suggestions) } }.collectLatest { t ->
-        if (!t.on || t.watched.isEmpty() && t.liked.isEmpty()) { filmPicks = Picks(); seriesPicks = Picks(); return@collectLatest }
+    private suspend fun suggest() = snapshotFlow { user.let { u -> Tastes(films, series, u.watchedTitles(), u.favorites.filter { it.startsWith("${u.source?.id}/") }.map { it.substringAfter('/') }, u.suggestions, u.tmdbKey, Words.code) } }.collectLatest { t ->
+        val none = !t.on || t.watched.isEmpty() && t.liked.isEmpty()
+        if (none) { filmPicks = Picks(); seriesPicks = Picks() }
         delay(300)
+        val (f0, s0) = withContext(Dispatchers.Default) { Taste.newest(t.films, { it.added }, { it.name }) to Taste.newest(t.series, { it.added }, { it.name }) }
+        newFilms = f0; newSeries = s0
+        if (none) { feature = f0.firstOrNull(); return@collectLatest }
         val day = now / 86_400_000L
-        val (f, s) = withContext(Dispatchers.Default) {
-            Taste(t.films.map { it.title() }).picks(t.watched, t.liked, emptySet(), day) to Taste(t.series.map { it.title() }).picks(t.watched, t.liked, emptySet(), day)
-        }
+        val (tf, ts) = withContext(Dispatchers.Default) { Taste(t.films.map { it.title() }) to Taste(t.series.map { it.title() }) }
+        val (f, s) = withContext(Dispatchers.Default) { tf.picks(t.watched, t.liked, emptySet(), day) to ts.picks(t.watched, t.liked, emptySet(), day) }
         filmPicks = f; seriesPicks = s
+        feature = f.forYou.take(1).pick(t.films) { it.id }.firstOrNull() ?: f0.firstOrNull { it.id !in t.watched }
+        if (t.key.isBlank()) return@collectLatest
+        // What people who liked the same title also like, as far as the playlist has it.
+        val seen = (t.watched + t.liked).toSet()
+        suspend fun better(p: Picks, taste: Taste, series: Boolean, name: (String) -> String?) = p.copy(because = p.because.map { (id, l) ->
+            val names = name(id)?.let { extra(it, series) }?.alike.orEmpty()
+            id to if (names.isEmpty()) l else withContext(Dispatchers.Default) { (taste.named(names, id).filter { it !in seen } + l).distinct().take(15) }
+        })
+        filmPicks = better(f, tf, false) { id -> t.films.firstOrNull { it.id == id }?.name }
+        seriesPicks = better(s, ts, true) { id -> t.series.firstOrNull { it.id == id }?.name }
     }
 
     /** For "More like this". Only from what is listed, so nothing hidden or locked. */
-    suspend fun like(film: Item, genre: String): List<Item> { val l = films; return withContext(Dispatchers.Default) { Taste(l.map { it.title() }).like(film.id, genre).pick(l) { it.id } } }
-    suspend fun like(s: Series, genre: String): List<Series> { val l = series; return withContext(Dispatchers.Default) { Taste(l.map { it.title() }).like(s.id, genre).pick(l) { it.id } } }
+    suspend fun like(film: Item, d: Details?): List<Item> { val l = films; return withContext(Dispatchers.Default) { Taste(l.map { it.title() }).alike(film.id, d).pick(l) { it.id } } }
+    suspend fun like(s: Series, d: Details?): List<Series> { val l = series; return withContext(Dispatchers.Default) { Taste(l.map { it.title() }).alike(s.id, d).pick(l) { it.id } } }
+    private fun Taste.alike(id: String, d: Details?) = (d?.alike.orEmpty().let { if (it.isEmpty()) emptyList() else named(it, id) } + like(id, d?.genre.orEmpty())).distinct().take(15)
 
-    fun go(t: Tab) { filter = null; settingUpSubtitles = false; openDownloads = false; openArchive = null; openFilm = null; openSeries = null; tab = t }
+    // Movie information
+
+    /** What TMDB says about a title, or null without a key, when it doesn't know it, or when it can't be reached. */
+    private suspend fun extra(name: String, series: Boolean, known: Int = 0): Extra? {
+        val key = user.tmdbKey.ifBlank { return null }
+        val language = Words.code
+        return try { withContext(Dispatchers.IO) { store.extra(key, language, name, series, known) }.takeIf { it.id != 0 } }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+    }
+
+    /** Adds what TMDB says to what the provider says. */
+    suspend fun richer(film: Item, d: Details?): Details? = if (film.id.startsWith("xc|")) d else extra(film.name, false, d?.tmdb ?: 0)?.let { (d ?: Details()) + it } ?: d
+    suspend fun richer(s: Series, d: Details): Details = extra(s.name, true, d.tmdb)?.let { d + it } ?: d
+    /** Everything about a film, as far as it can be had. */
+    suspend fun facts(film: Item): Details? = richer(film, try { details(film) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null })
+
+    /** Whether the page for the TMDB key is open. */
+    var settingUpInfo by mutableStateOf(false)
+
+    /** Tries the key first. Returns what went wrong, or null. */
+    suspend fun setTmdbKey(key: String): String? {
+        val k = key.trim()
+        try { withContext(Dispatchers.IO) { store.checkTmdbKey(k) } }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return explain(e) }
+        change { it.copy(tmdbKey = k) }
+        return null
+    }
+
+    fun go(t: Tab) { filter = null; settingUpSubtitles = false; settingUpInfo = false; openDownloads = false; openArchive = null; openFilm = null; openSeries = null; tab = t }
 
     fun allowed(i: Item) = unlocked || !user.isLocked(i.group)
 
@@ -470,7 +516,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         if (current) { reset(); loading = scope.launch { loadSource() } }
     }
 
-    private fun reset() { group = ALL; openSeries = null; openFilm = null; openArchive = null; openDownloads = false; full = false; zapList = emptyList(); tab = Tab.LIVE }
+    private fun reset() { group = ALL; openSeries = null; openFilm = null; openArchive = null; openDownloads = false; full = false; zapList = emptyList(); tab = Tab.HOME }
 
     suspend fun episodes(s: Series): Pair<Details, List<Episode>> {
         if (s.remoteId.isBlank()) return Details(s.plot) to s.episodes

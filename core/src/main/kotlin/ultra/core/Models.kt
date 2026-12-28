@@ -42,7 +42,12 @@ data class Episode(val season: Int, val number: Int, val item: Item, val about: 
 /** What a provider tells about a film or series. Any part may be empty. */
 data class Details(
     val about: String = "", val genre: String = "", val cast: String = "", val director: String = "",
-    val released: String = "", val rating: String = "", val length: String = "", val backdrop: String = "",
+    val released: String = "", val rating: String = "", val length: String = "", val backdrop: String = "", val poster: String = "",
+    /** On YouTube. */
+    val trailer: String = "",
+    /** The number of the title at TMDB. */
+    val tmdb: Int = 0,
+    val people: List<Person> = emptyList(), val alike: List<String> = emptyList(),
 )
 
 @Serializable

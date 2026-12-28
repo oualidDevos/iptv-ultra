@@ -51,6 +51,8 @@ data class UserState(
     val subtitleKey: String = "",
     val subtitleUser: String = "",
     val subtitlePassword: String = "",
+    /** The person's own key for themoviedb.org. */
+    val tmdbKey: String = "",
     /** The language subtitles were searched in last. */
     val searchLanguage: String = "",
     val subtitleBox: Boolean = false,

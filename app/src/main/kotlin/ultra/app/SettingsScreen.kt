@@ -167,6 +167,49 @@ private fun SubtitleSetup(m: Model) {
     }
 }
 
+/** The key for TMDB, with the way to get one. */
+@Composable
+private fun InfoSetup(m: Model) {
+    val close = { m.settingUpInfo = false }
+    BackHandler(onBack = close)
+    val tv = LocalTv.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var key by remember { mutableStateOf(m.user.tmdbKey) }
+    var problem by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val back = remember { FocusRequester() }
+    if (tv) LaunchedEffect(Unit) { runCatching { back.requestFocus() } }
+    fun saved(result: String?) { if (result == null) { m.notice = tr("Movie information is ready"); close() } }
+    val address = phonePage { PhoneInfoKey { k -> runBlocking(Dispatchers.Main) { m.setTmdbKey(k).also(::saved) } } }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Row {
+            Column(Modifier.widthIn(max = 620.dp).weight(1f).padding(16.dp), Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconPress(Icons.Back, tr("Back to settings"), Modifier.focusRequester(back), onClick = close)
+                    T(tr("Movie information"), Modifier.padding(start = 8.dp), 22.sp, bold = true)
+                }
+                T(tr("Descriptions, posters, cast and trailers come from themoviedb.org, which gives each person a free key for personal use. Create an account there, open Settings, then API, ask for a key, and copy it."), color = Mute)
+                if (!tv) Action(tr("Get your key on themoviedb.org")) {
+                    try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(TMDB_KEY_PAGE))) } catch (e: android.content.ActivityNotFoundException) { problem = TMDB_KEY_PAGE }
+                }
+                Field(key, { key = it }, tr("TMDB API key"), ime = ImeAction.Done)
+                T(tr("The names of movies and series are sent to themoviedb.org to look them up."), size = 14.sp, color = Mute)
+                if (problem.isNotBlank()) T(problem, color = Bars[0])
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Action(if (busy) tr("Checking the key") else tr("Save"), main = true, enabled = !busy) {
+                        if (key.isBlank()) problem = tr("Enter the key first.")
+                        else { busy = true; problem = ""; scope.launch { val r = m.setTmdbKey(key); busy = false; problem = r.orEmpty(); saved(r) } }
+                    }
+                    if (m.user.tmdbKey.isNotBlank()) Action(tr("Remove the key")) { m.change { it.copy(tmdbKey = "") }; close() }
+                }
+            }
+            address?.let { PhonePanel(it) }
+        }
+    }
+}
+
 @Composable
 private fun PhonePanel(address: String, more: String = "") = Column(Modifier.width(300.dp).padding(top = 28.dp, end = 28.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
     T(tr("Easier with your phone"), size = 20.sp, bold = true)
@@ -195,6 +238,7 @@ fun SettingsScreen(m: Model) {
     fun guarded(then: () -> Unit) { if (m.user.hasPin && !m.unlocked) m.pinAsk = then else then() }
 
     if (m.settingUpSubtitles) return SubtitleSetup(m)
+    if (m.settingUpInfo) return InfoSetup(m)
     if (managing) return ManageGroups(m) { managing = false }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -257,6 +301,14 @@ fun SettingsScreen(m: Model) {
             T(tr("Subtitle search"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             T(if (m.user.subtitleKey.isBlank()) tr("Find subtitles while you watch, with a free OpenSubtitles key.") else tr("Ready. Press the subtitles button while a movie or episode plays."), color = Mute)
             Action(if (m.user.subtitleKey.isBlank()) tr("Set it up") else tr("Change the key"), Icons.Subtitles) { m.settingUpSubtitles = true }
+
+            T(tr("Movie information"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            T(if (m.user.tmdbKey.isBlank()) tr("Better descriptions, posters, cast, trailers and suggestions, with a free TMDB key.") else tr("Ready. Open a movie or a series to see it."), color = Mute)
+            Action(if (m.user.tmdbKey.isBlank()) tr("Set it up") else tr("Change the key"), Icons.Info) { m.settingUpInfo = true }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Glyph(Icons.Tmdb, 34.dp, Color(0xFF01B4E4))
+                T("This product uses the TMDB API but is not endorsed or certified by TMDB.", Modifier.weight(1f), 13.sp, color = Mute)
+            }
 
             T(tr("Language"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             Action(Words.names[m.user.language] ?: tr("Same as this device")) { language = true }
