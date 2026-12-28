@@ -40,7 +40,7 @@ fun main(args: Array<String>) {
     application {
         val scope = rememberCoroutineScope()
         val m = remember { Model(Store(), scope).also(::pictures) }
-        val state = rememberWindowState(size = DpSize(m.local.width.dp, m.local.height.dp))
+        val state = rememberWindowState(size = remember { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds.let { DpSize(minOf(m.local.width, it.width).dp, minOf(m.local.height, it.height).dp) } })
         val icon = remember { resource("icon.png")?.use { BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(it.readBytes()).toComposeImageBitmap()) } }
         LaunchedEffect(m.full) {
             if (m.full) state.placement = WindowPlacement.Fullscreen else if (state.placement == WindowPlacement.Fullscreen) state.placement = WindowPlacement.Floating
