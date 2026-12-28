@@ -148,6 +148,7 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
                     T(if (live) "${item.number}  ${item.name}" else item.name, size = 24.sp, bold = true, lines = 1)
                     val under = m.seriesOf(item)?.name ?: item.group
                     if (recording != null) T(tr("Recording"), color = OnAir, bold = true, lines = 1)
+                    else if (p.copy != null) T(tr("Playing %s", p.copy?.name), color = Mute, lines = 1)
                     else if (under.isNotBlank()) T(under, color = Mute, lines = 1)
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -228,6 +229,7 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
         "Timing" -> TimingDialog(m, close)
         "Search" -> SubtitleSearch(m, item, close)
         "More" -> ChoiceDialog(tr("More"), listOfNotNull(
+            if (!live || p.copies.isEmpty() || recording != null) null else Choice(tr("Other copies of this channel")) { menu = "Copies" },
             Choice(tr("Picture shape")) { menu = "Picture shape" },
             if (live) null else Choice(tr("Speed")) { menu = "Speed" },
             Choice(tr("Sleep timer")) { menu = "Sleep timer" },
@@ -236,6 +238,7 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
         // PlayerView modes: 0 fit, 4 zoom, 3 fill
         "Picture shape" -> ChoiceDialog(tr("Picture shape"), listOf(0 to tr("Whole picture"), 4 to tr("Fill the screen, cut the edges"), 3 to tr("Stretch")).map { (k, v) -> Choice(v, resize == k) { resize = k } }, close)
         "Speed" -> ChoiceDialog(tr("Speed"), listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).map { f -> Choice(if (f == 1f) tr("Normal") else "${f.toString().removeSuffix(".0")}x", p.speed == f) { p.changeSpeed(f) } }, close)
+        "Copies" -> ChoiceDialog(tr("Other copies of this channel"), (listOf(null) + p.copies).map { c -> Choice(c?.name ?: item.name, p.copy?.id == c?.id) { p.useCopy(c) } }, close)
         "Record" -> RecordDialog(m, item, close)
         "Sleep timer" -> ChoiceDialog(tr("Sleep timer"), listOf(0, 15, 30, 45, 60, 90, 120).map { n -> Choice(if (n == 0) tr("Off") else tr("Stop in %s minutes", n), n == 0 && m.sleepAt == null) { m.sleepIn(n) } }, close)
         "Text size" -> ChoiceDialog(tr("Text size"), listOf(tr("Small"), tr("Normal"), tr("Large")).mapIndexed { i, v -> Choice(v, m.user.subtitleSize == i) { m.change { it.copy(subtitleSize = i) } } }, close)

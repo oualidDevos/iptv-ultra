@@ -35,6 +35,8 @@ data class UserState(
     val matchRate: Boolean = true,
     /** Brings channels to the same loudness. */
     val sameVolume: Boolean = true,
+    /** Changes to another copy of a channel that fails or keeps freezing. */
+    val backupChannels: Boolean = true,
     val lockedGroups: Set<String> = emptySet(),
     val pinHash: String = "",
     val pinSalt: String = "",

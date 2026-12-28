@@ -321,6 +321,7 @@ fun SettingsScreen(m: Model) {
             T(tr("Playback"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             Switch(tr("Start with the last channel"), tr("Plays it as soon as the app opens"), m.user.startWithLastChannel) { on -> m.change { it.copy(startWithLastChannel = on) } }
             Switch(tr("Pause and rewind live TV"), tr("Keeps the channel you watch on this device for a while. Turn it off if channels start slowly."), m.user.rewindLive) { on -> m.change { it.copy(rewindLive = on) } }
+            Switch(tr("Backup channels"), tr("When a channel fails or keeps freezing, plays another copy of it from your list"), m.user.backupChannels) { on -> m.change { it.copy(backupChannels = on) } }
             Switch(tr("Same volume on every channel"), tr("Makes quiet channels louder and loud ones quieter"), m.user.sameVolume) { on -> m.change { it.copy(sameVolume = on) } }
             if (LocalTv.current) Switch(tr("Match the screen to the video"), tr("Smoother movement. The screen may go black for a moment when it switches."), m.user.matchRate) { on -> m.change { it.copy(matchRate = on) } }
             Switch(tr("Suggestions"), tr("Movies and series picked from what you watch, worked out on this device"), m.user.suggestions) { on -> m.change { it.copy(suggestions = on) } }

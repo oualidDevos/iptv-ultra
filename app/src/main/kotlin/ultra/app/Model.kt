@@ -513,8 +513,20 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
             }
             else -> zapList = emptyList()
         }
-        playback.play(item, if (startOver) 0 else user.position(item.id)?.at ?: 0)
+        // What is being recorded may come from a copy, and is shared.
+        playback.play(if (item.kind == Kind.LIVE) recording(item)?.channel ?: item else item, if (startOver) 0 else user.position(item.id)?.at ?: 0)
         change { it.watched(item.id) }
+    }
+
+    private var copiesOf: Pair<List<Item>, Copies>? = null
+    /** Looks for other copies of a channel in the list, without holding up its start. */
+    private suspend fun findCopies(id: String) {
+        val l = live
+        val item = l.firstOrNull { it.id == id } ?: return
+        val all = copiesOf?.takeIf { it.first === l }?.second
+            ?: withContext(slowly) { val job = coroutineContext[Job]; Copies(l) { job?.ensureActive() } }.also { copiesOf = l to it }
+        val found = all.of(item).filter(::allowed)
+        if (playback.item?.id == id) playback.offer(found)
     }
 
     /** Whether the page on screen shows the channel that plays, when that isn't full screen. */
@@ -784,10 +796,13 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         playback.offline = { downloads.offline(user.key(it.id)) }
         playback.rewinds = { user.rewindLive }
         recorder.onProblem = { notice = it }
+        playback.usesCopies = { user.backupChannels }
+        playback.onCopy = { c, froze -> notice = if (froze) tr("The channel kept freezing. Now on %s.", c.name) else tr("The channel didn't play. Now on %s.", c.name) }
         playback.levels = { user.sameVolume }
         playback.languages = { user.audioLanguage to user.subtitleLanguage }
         playback.onLanguage = { type, l -> change { if (type == androidx.media3.common.C.TRACK_TYPE_TEXT) it.copy(subtitleLanguage = l) else it.copy(audioLanguage = l) } }
         scope.launch { snapshotFlow { playback.item?.id }.collectLatest { loadSubtitles() } }
+        scope.launch { snapshotFlow { playback.item?.takeIf { it.kind == Kind.LIVE }?.id to live }.collectLatest { (id, _) -> if (id != null) findCopies(id) } }
         scope.launch {
             user = withContext(Dispatchers.IO) { store.user() }
             Words.use(user.language)

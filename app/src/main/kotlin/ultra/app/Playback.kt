@@ -1,7 +1,9 @@
 package ultra.app
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -23,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import ultra.core.ChannelName
 import ultra.core.Item
 import ultra.core.Kind
 import ultra.core.UserState.Companion.OFF
@@ -91,6 +94,28 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
     var languages: () -> Pair<String, String> = { "" to "" }
     var onLanguage: (Int, String) -> Unit = { _, _ -> }
 
+    /** Other copies of the channel that plays, best first. They are filled in soon after it starts. */
+    var copies by mutableStateOf(emptyList<Item>()); private set
+    fun offer(found: List<Item>) {
+        copies = found
+        // It may have failed before they were found.
+        if (status == Status.ERROR && copy == null && tried.isEmpty()) changeCopy(false)
+    }
+    /** The copy that plays in place of the channel itself, or null. */
+    var copy by mutableStateOf<Item?>(null); private set
+    /** Whether to change to a copy without being asked. */
+    var usesCopies: () -> Boolean = { false }
+    /** Called when that happens, with whether the channel kept freezing. */
+    var onCopy: (Item, Boolean) -> Unit = { _, _ -> }
+    /** The channel as the list has it. While a copy plays, [item] is this one with the address of the copy. */
+    private var own: Item? = null
+    private val tried = HashSet<String>()
+    private val stalls = Stalls()
+    private var beganAt = 0L
+    /** Whether the channel or a copy of it has played, and whether we are back at the channel after all copies failed too. */
+    private var everPlayed = false
+    private var cameBack = false
+
     private data class Attempt(val url: String, val mime: String?)
     private var attempts = emptyList<Attempt>()
     private var attempt = 0
@@ -125,7 +150,7 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
             val full = synchronized(pictureTimes) { if (pictureTimes.size >= 100) null else { pictureTimes += time; pictureTimes.takeIf { it.size == 100 }?.toList() } }
             if (full != null) { val r = ultra.core.pictureRate(full); if (r > 0) scope.launch { pictureRate = r } }
         }
-        scope.launch { while (true) { delay(500); watchTape() } }
+        scope.launch { while (true) { delay(500); watchTape(); watchStalls() } }
         scope.launch { while (true) { delay(1000); if (remote && player.isPlaying) castAt = player.currentPosition } }
         scope.launch { while (true) { delay(10_000); if (player.isPlaying) savePosition() } }
     }
@@ -136,7 +161,7 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         override fun onPlaybackStateChanged(state: Int) {
             if (!current) return
             if (state == Player.STATE_READY) {
-                hasPlayed = true; retries = 0; castWatch?.cancel()
+                hasPlayed = true; everPlayed = true; cameBack = false; retries = 0; castWatch?.cancel()
                 if (!remote) item?.fallbackUrl?.takeIf { it.isNotBlank() }?.let { fallbackWorks = attempts[attempt].url == it }
             }
             if (state == Player.STATE_ENDED) ended()
@@ -181,12 +206,15 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
     /** Goes to a moment of a live channel. */
     private fun jump(to: Long, forward: Boolean) {
         val t = tape ?: return
-        if (to > t.tape.end - near) return goLive()
+        stalls.pardon(SystemClock.elapsedRealtime())
+        if (to > t.tape.end - near) return toLive()
         t.tape.point(to, forward)?.let { playTape(t, it, player.playWhenReady) }
     }
 
     /** Back to what is on right now. */
-    fun goLive() {
+    fun goLive() { stalls.pardon(SystemClock.elapsedRealtime()); toLive() }
+
+    private fun toLive() {
         val t = tape ?: return
         // Once full, the tape has stopped, and what is on now has to be fetched anew.
         if (t.tape.finished) { retries = 0; resumeAt = 0; load() } else playTape(t, t.tape.point(t.tape.end - near), true)
@@ -196,7 +224,7 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         val t = tape
         if (item?.kind == Kind.LIVE && t != null && !remote) {
             val next = t.tape.afterPart(t.from?.part ?: 0)
-            return if (next != null) playTape(t, next, player.playWhenReady) else if (t.tape.failure == null) goLive() else again()
+            return if (next != null) playTape(t, next, player.playWhenReady) else if (t.tape.failure == null) toLive() else again()
         }
         if (item?.kind == Kind.LIVE && !player.isCurrentMediaItemSeekable) again()
         else { if (!remote) savePosition() else item?.let { onPosition(it, 1, 1) }; item?.let { i -> scope.launch { if (item?.id == i.id) onEnd(i) } } }
@@ -236,6 +264,8 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
 
     fun play(next: Item, from: Long = 0) {
         savePosition()
+        if (next.id != own?.id) copies = emptyList()
+        own = next; copy = null; tried.clear(); everPlayed = false; cameBack = false
         begin(next, from, true)
     }
 
@@ -243,6 +273,7 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         retry?.cancel()
         endTape(); direct = false
         item = next
+        beganAt = SystemClock.elapsedRealtime(); stalls.clear()
         level.channel = next.id.takeIf { next.kind == Kind.LIVE && levels() }
         // A chosen speed stays for the next episode, but makes no sense on live TV.
         if (next.kind == Kind.LIVE && speed != 1f) changeSpeed(1f)
@@ -316,12 +347,54 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
             // Without the tape there is no rewinding, but the channel may still play.
             t != null && !hasPlayed && t.tape.failure !is HttpDataSource.InvalidResponseCodeException -> { if (t.tape.failure is ultra.core.NotTapeable) attempts.getOrNull(attempt)?.let { untaped += it.url }; direct = true; load() }
             // The picture broke off but the tape goes on.
-            t != null && !t.tape.finished && retries < 3 -> { retries++; goLive() }
+            t != null && !t.tape.finished && retries < 3 -> { retries++; toLive() }
             e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> { player.seekToDefaultPosition(); player.prepare() }
             !hasPlayed && attempt + 1 < attempts.size -> { attempt++; direct = false; load() }
-            live && hasPlayed && retries < 6 -> again()
+            live && (hasPlayed || cameBack) && retries < (if (nextCopy(false) != null) 2 else 6) -> again()
+            changeCopy(false) -> Unit
+            // The connection itself may be gone for a while, so go on trying the channel for a bit.
+            live && everPlayed && !cameBack && copy != null -> { useCopy(null); cameBack = true }
             else -> { message = describe(e); status = Status.ERROR; savePosition() }
         }
+    }
+
+    /** The next copy to try. A channel that freezes is only replaced by one that is no heavier. */
+    private fun nextCopy(froze: Boolean): Item? {
+        val i = item
+        if (i?.kind != Kind.LIVE || remote || !usesCopies() || recorded(i) != null || tried.size > MOST_COPIES) return null
+        // Without any network, no copy would play either.
+        if (context.getSystemService(ConnectivityManager::class.java)?.activeNetwork == null) return null
+        val now = ChannelName.of((copy ?: own ?: i).name).quality
+        return copies.firstOrNull { it.url !in tried && it.url != i.url && (!froze || ChannelName.of(it.name).quality <= now) }
+    }
+
+    private fun changeCopy(froze: Boolean): Boolean {
+        val next = nextCopy(froze) ?: return false
+        useCopy(next)
+        onCopy(next, froze)
+        return true
+    }
+
+    /** Plays another copy of the channel, or the channel itself again when [c] is null. */
+    fun useCopy(c: Item?) {
+        val o = own ?: return
+        item?.let { tried += it.url }
+        val next = c?.let { o.copy(url = it.url, fallbackUrl = it.fallbackUrl, headers = it.headers) } ?: o
+        retry?.cancel(); castWatch?.cancel()
+        // Many accounts allow one stream at a time, so the provider has to see this one end first.
+        player.stop(); endTape(); hasPlayed = false
+        item = next; copy = c; message = ""; status = Status.LOADING; beganAt = 0
+        retry = scope.launch { delay(800); begin(next, 0, true) }
+    }
+
+    /** Notices a channel that keeps freezing, or never starts. */
+    private fun watchStalls() {
+        val now = SystemClock.elapsedRealtime()
+        if (item?.kind != Kind.LIVE || remote || !player.playWhenReady || status != Status.LOADING && status != Status.PLAYING || beganAt == 0L) return stalls.clear()
+        if (!hasPlayed) { if (now - beganAt > SLOW_START) { beganAt = now; changeCopy(false) }; return }
+        // Further back than now, the picture comes from this device.
+        if (rewind?.isLive == false) return stalls.clear()
+        if (stalls.see(status == Status.LOADING, now)) { stalls.clear(); changeCopy(true) }
     }
 
     /** Live connections drop now and then; wait a little longer each time before connecting again. */
@@ -331,12 +404,18 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         retry = scope.launch {
             delay(1000L shl retries.coerceAtMost(4))
             retries++
+            if (!hasPlayed) attempt = 0
             resumeAt = 0
             load()
         }
     }
 
-    fun tryAgain() { item?.let { val at = if (it.kind == Kind.LIVE) 0 else maxOf(player.currentPosition, if (hasPlayed) castAt else resumeAt); play(it, at) } }
+    fun tryAgain() {
+        // After everything failed, from the start. Else what plays goes on, which may be a copy.
+        val o = own
+        if (o?.kind == Kind.LIVE) return if (status == Status.ERROR) play(o) else begin(item ?: o, 0, true)
+        item?.let { val at = if (it.kind == Kind.LIVE) 0 else maxOf(player.currentPosition, if (hasPlayed) castAt else resumeAt); play(it, at) }
+    }
 
     fun toggle() {
         when {
@@ -347,7 +426,7 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
     }
 
     fun stop() {
-        savePosition(); retry?.cancel(); castWatch?.cancel(); item = null; pictureRate = 0f
+        savePosition(); retry?.cancel(); castWatch?.cancel(); item = null; own = null; copy = null; copies = emptyList(); pictureRate = 0f
         player.stop(); player.clearMediaItems(); endTape(); status = Status.IDLE; message = ""
     }
 
@@ -412,6 +491,31 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         }
     }
 }
+
+/** Tells a channel that keeps freezing from one that just had to wait a moment. Times are in milliseconds. */
+class Stalls {
+    private val seen = ArrayDeque<Long>()
+    private var since = 0L
+    private var pardoned = 0L
+
+    fun clear() { seen.clear(); since = 0; pardoned = 0 }
+    /** The wait that begins now was asked for, such as by going back to live. */
+    fun pardon(now: Long) { pardoned = now + 4_000 }
+
+    /** To be told often whether the channel [waits]. True when it is time for another copy. */
+    fun see(waits: Boolean, now: Long): Boolean {
+        if (!waits) { since = 0; return false }
+        if (since == 0L) {
+            since = now
+            if (now > pardoned) seen += now
+            while (seen.isNotEmpty() && now - seen.first() > 120_000) seen.removeFirst()
+        }
+        return now - since > 12_000 || seen.size >= 4
+    }
+}
+
+private const val SLOW_START = 25_000L
+private const val MOST_COPIES = 4
 
 /** Reaches the provider the way a playlist asks for. */
 @OptIn(UnstableApi::class)

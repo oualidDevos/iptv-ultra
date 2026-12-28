@@ -88,7 +88,9 @@ private fun StageInfo(m: Model, modifier: Modifier = Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 T(item.name, size = 20.sp, bold = true, lines = 1)
-                if (item.group.isNotBlank()) T(item.group, size = 14.sp, color = Mute, lines = 1)
+                val copy = m.playback.copy
+                if (copy != null) T(tr("Playing %s", copy.name), size = 14.sp, color = Mute, lines = 1)
+                else if (item.group.isNotBlank()) T(item.group, size = 14.sp, color = Mute, lines = 1)
             }
             if (item.kind == Kind.LIVE) {
                 val fav = m.user.isFavorite(item.id)

@@ -438,6 +438,28 @@ class ScreensTest {
         rule.runOnIdle { m.go(Tab.LIVE); m.play(live[0], live); m.go(Tab.HOME); assertNotNull(m.playback.item) }; back(); rule.runOnIdle { assertNull(m.playback.item) }
     }
 
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun changesToACopy() {
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        val server = LocalServer { r, reply ->
+            asked += r.path
+            if (r.path.startsWith("/sd")) { reply.start(200, mapOf("Content-Type" to "video/mp2t")); Thread.sleep(3000) } else reply.send(404, ByteArray(0), emptyMap())
+        }
+        val all = listOf("FHD", "HD", "SD").mapIndexed { i, q -> Item("t$i", "FR: TF1 $q", "http://localhost:${server.port}/${q.lowercase()}.ts", Kind.LIVE, "France", number = i + 1) } + live
+        val m = start(false)
+        rule.runOnIdle { m.show(m.user, Library(all, updatedAt = 1), guide, time); m.watch(all[0], all) }
+        rule.waitUntil(20_000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50)); m.playback.copy?.id == "t2" && asked.any { it.startsWith("/sd") } }
+        rule.runOnIdle {
+            // It is still the channel that was chosen, so the guide and the next channel stay right.
+            assertEquals("t0", m.playback.item?.id); assertEquals("FR: TF1 FHD", m.playback.item?.name); assertEquals("t0", m.user.recent.first().substringAfter('/'))
+            assertEquals(listOf("/fhd.ts", "/hd.ts", "/sd.ts"), asked.distinct())
+        }
+        rule.onNodeWithText("Playing FR: TF1 SD").assertExists(); shot("phone-copy")
+        rule.onNodeWithContentDescription("More").performClick(); rule.onNodeWithText("Other copies of this channel").performClick(); shot("phone-copies")
+        rule.onNodeWithText("FR: TF1 HD").performClick()
+        rule.runOnIdle { assertEquals("t1", m.playback.copy?.id); m.zap(1); assertEquals("t1", m.playback.item?.id); assertNull(m.playback.copy); m.playback.stop() }
+        server.stop()
+    }
+
     @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvPlaysNothingOutOfSight() {
         val m = start(true)
         rule.runOnIdle { m.play(live[0], live) }; rule.runOnIdle { assertNotNull(m.playback.item); m.go(Tab.FILMS) }; rule.waitForIdle()

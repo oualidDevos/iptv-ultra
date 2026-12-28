@@ -32,6 +32,18 @@ class NetworkTest {
         assertFails { get(base + entry.path) }
     }
 
+    @Test fun tellsFreezingFromWaiting() {
+        val s = Stalls()
+        // One wait of a few seconds is nothing, a long one is.
+        assertFalse(s.see(true, 1_000)); assertFalse(s.see(true, 9_000)); assertFalse(s.see(false, 9_500))
+        assertFalse(s.see(true, 20_000)); assertTrue(s.see(true, 32_500)); s.clear()
+        // Many short ones are too, unless they are far apart or were asked for.
+        fun waits(vararg at: Long) = at.map { val r = s.see(true, it); s.see(false, it + 500); r }.any { it }
+        assertTrue(waits(100_000, 110_000, 130_000, 150_000)); s.clear()
+        assertFalse(waits(200_000, 260_000, 310_000, 370_000, 430_000)); s.clear()
+        listOf(500_000L, 510_000L, 520_000L, 530_000L, 540_000L).forEach { s.pardon(it); assertFalse(waits(it + 100)) }
+    }
+
     @Test fun takesACopyFromAnotherDevice() {
         var got = ""
         val entry = PhoneEntry({ got = it; if (it == "bad") "Not a backup" else null }) { null }

@@ -22,6 +22,12 @@ object Words {
 
     /** English to French and Arabic. */
     internal val all: Map<String, Pair<String, String>> = mapOf(
+        "Backup channels" to ("Chaînes de secours" to "قنوات احتياطية"),
+        "When a channel fails or keeps freezing, plays another copy of it from your list" to ("Quand une chaîne ne marche pas ou se fige sans cesse, lit une autre copie de votre liste" to "عندما تتعطل قناة أو تتجمد باستمرار، يشغّل نسخة أخرى منها من قائمتك"),
+        "The channel kept freezing. Now on %s." to ("La chaîne se figeait sans cesse. Vous êtes sur %s." to "كانت القناة تتجمد باستمرار. أنت الآن على %s."),
+        "The channel didn't play. Now on %s." to ("La chaîne ne marchait pas. Vous êtes sur %s." to "لم تعمل القناة. أنت الآن على %s."),
+        "Playing %s" to ("Lecture de %s" to "يعمل الآن %s"),
+        "Other copies of this channel" to ("Autres copies de cette chaîne" to "نسخ أخرى من هذه القناة"),
         "The new version did not arrive in one piece. Try again." to ("La nouvelle version n'est pas arrivée entière. Réessayez." to "لم تصل النسخة الجديدة كاملة. حاول مرة أخرى."),
         "This device does not let apps install a new version." to ("Cet appareil ne permet pas aux applications d'installer une nouvelle version." to "لا يسمح هذا الجهاز للتطبيقات بتثبيت نسخة جديدة."),
         "Version %s is ready" to ("La version %s est prête" to "النسخة %s جاهزة"),
