@@ -6,3 +6,4 @@ local.properties
 *.keystore
 signing.properties
 .idea/
+/desktop/natives/
