@@ -245,6 +245,17 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     fun change(f: (UserState) -> UserState) {
         val next = f(user)
         if (next == user) return
+        keep(next.stamped(user, System.currentTimeMillis()))
+    }
+
+    /** Takes over [next], which was made from [from] with what another device knew. False when something else was changed since. */
+    fun take(from: UserState, next: UserState): Boolean {
+        if (user !== from) return false
+        if (next != from) keep(next)
+        return true
+    }
+
+    private fun keep(next: UserState) {
         user = next
         scope.launch(Dispatchers.IO) { saving.withLock { runCatching { store.save(user) } } }
     }
@@ -400,6 +411,8 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
 
     /** On a phone: whether the remote is on screen, and the TV whose code was just scanned, with its key. */
     var openRemote by mutableStateOf(false)
+    var openSync by mutableStateOf(false)
+    var typingCode by mutableStateOf(false)
     var pairWith by mutableStateOf<Pair<String, String>?>(null)
     /** On a TV: what a phone typed while no text field had the focus. */
     var phoneSearch by mutableStateOf<String?>(null)

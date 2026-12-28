@@ -22,9 +22,13 @@ class UltraApp : Application(), SingletonImageLoader.Factory {
     val reminders by lazy { Reminders(this) }
     val recorder: Recorder by lazy { Recorder(this, scope) }
     val playback by lazy { Playback(this, scope, casting).also { p -> p.recorded = recorder::tape; recorder.watched = p::tapeOf } }
-    val model by lazy { Model(store, playback, downloads, reminders, recorder, scope) }
+    /** Whether [model] is there, which is then the only one to change what is kept. */
+    var started = false; private set
+    val model by lazy { started = true; Model(store, playback, downloads, reminders, recorder, scope) }
     val host by lazy { RemoteHost(this, model, scope) }
-    val control by lazy { RemoteControl(this, model) }
+    val line by lazy { TvLine(this) }
+    val control by lazy { RemoteControl(model, line) }
+    val sync by lazy { PhoneSync(this) }
 
     /** Pictures are kept smaller in memory, and fewer are unpacked at once, so that a TV has room and time left for moving around. */
     override fun newImageLoader(context: PlatformContext): ImageLoader {

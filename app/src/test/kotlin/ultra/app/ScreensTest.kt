@@ -49,9 +49,11 @@ class ScreensTest {
     /** Also lets work that was handed back to the main thread run. */
     private fun wait(until: () -> Boolean) = rule.waitUntil(5000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); until() }
 
-    private fun shot(name: String) {
+    /** With a dialog, there are two windows. */
+    private fun shot0(name: String) = shot(name, rule.onNode(isDialog()))
+    private fun shot(name: String, of: SemanticsNodeInteraction? = null) {
         rule.waitForIdle()
-        val b = rule.onRoot().captureToImage().asAndroidBitmap()
+        val b = (of ?: rule.onRoot()).captureToImage().asAndroidBitmap()
         File("build/screens").mkdirs()
         File("build/screens/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -488,6 +490,86 @@ class ScreensTest {
         rule.runOnIdle { assertNull(m.pairWith); m.offerRemote("192.168.1.5:8898/abcde", Seal.newKey()) }; rule.waitForIdle()
         rule.onNodeWithText("Control the TV with this phone?").assertExists(); shot("phone-pair")
         rule.runOnIdle { m.pairWith = null; (RuntimeEnvironment.getApplication() as UltraApp).host.show(false) }
+    }
+
+    /** The phone's own state, apart from the app of the test, which is the TV. */
+    private class Pocket(override var user: UserState) : PhoneSync.Kept {
+        override fun take(from: UserState, next: UserState): Boolean { if (user !== from) return false; user = next; return true }
+        fun change(f: (UserState) -> UserState) { user = f(user).stamped(user, System.currentTimeMillis()) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun phoneAndTvInSync() {
+        val m = start(true)
+        val app = RuntimeEnvironment.getApplication() as UltraApp
+        val (_, job) = paired(m)
+        val phone = Pocket(m.user.copy(phones = emptyList(), favorites = emptySet()))
+        fun tv() = phone.user.tvs.single()
+        fun round(): PhoneSync.State? {
+            var over = false
+            rule.runOnIdle { job.cancel(); app.scope.launch { app.sync.round(tv(), phone); over = true } }
+            soon { over }; return app.sync.state[tv().id]
+        }
+        // A phone that is only a remote gets nothing.
+        phone.user = phone.user.copy(tvs = listOf(tv().copy(sync = SyncLink(on = true))))
+        assertEquals(PhoneSync.State.REFUSED, round()); assertFalse(tv().sync.on)
+        phone.user = phone.user.copy(tvs = listOf(tv().copy(sync = SyncLink(on = true, waiting = true))))
+        assertEquals(PhoneSync.State.WAITING, round()); shot0("tv-share")
+        rule.onNodeWithText("Yes, share").performClick(); rule.waitForIdle()
+        rule.runOnIdle { m.change { it.toggleFavorite("c5") } }
+        phone.change { it.toggleFavorite("c4").remember(films[0], 600_000, 6_000_000, System.currentTimeMillis()) }
+        assertEquals(PhoneSync.State.DONE, round())
+        rule.runOnIdle { assertTrue(m.user.isFavorite("c4")); assertEquals(600_000, m.user.positions[m.user.key(films[0].id)]?.at) }
+        assertTrue(phone.user.isFavorite("c5")); assertTrue(tv().sync.last > 0)
+        // What is taken away goes over as well.
+        rule.runOnIdle { m.change { it.toggleFavorite("c4").finish(listOf(films[0].id), true) } }
+        assertEquals(PhoneSync.State.DONE, round())
+        assertFalse(phone.user.isFavorite("c4")); assertTrue(phone.user.isFinished(films[0].id)); assertNull(phone.user.positions[phone.user.key(films[0].id)])
+        // Stopped on the TV.
+        rule.runOnIdle { m.go(Tab.SETTINGS) }
+        rule.onNodeWithText("Phones").performScrollTo().performClick()
+        rule.onNodeWithText("In sync with this TV").assertExists(); shot("tv-phones-shared")
+        rule.onNodeWithText("Stop sharing").performClick()
+        assertEquals(PhoneSync.State.REFUSED, round()); assertFalse(tv().sync.on)
+        rule.runOnIdle { app.host.show(false) }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun typedCodeAndOldApps() {
+        val m = start(false)
+        val app = RuntimeEnvironment.getApplication() as UltraApp
+        var page = ""
+        rule.runOnIdle { app.host.show(true); page = assertNotNull(app.host.offer()).substringBefore('#') }
+        fun get(u: String) = java.net.URL(u).readText()
+        assertTrue("browser_fallback_url" in get(page)); assertFalse("iptv-ultra.apk" in get(page)); assertTrue("iptv-ultra.apk" in get("$page?old"))
+        var code: String? = null
+        rule.runOnIdle { app.scope.launch { code = app.host.typedOffer() } }
+        soon { code != null }
+        rule.runOnIdle { m.go(Tab.SETTINGS) }
+        rule.onNodeWithText("Type the code instead").performScrollTo().performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("abc"); rule.onNodeWithText("Connect").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("The code has 12 letters and numbers.").assertExists()
+        rule.onNode(hasSetTextAction()).performTextReplacement(code!!.lowercase()); shot("phone-type-code")
+        rule.onNodeWithText("Connect").performClick()
+        soon { m.openRemote }; assertEquals(m.user.phones.single().key, m.user.tvs.single().key)
+        rule.runOnIdle { m.openRemote = false; app.host.show(false) }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun syncOnThePhone() {
+        val m = start(false)
+        val app = RuntimeEnvironment.getApplication() as UltraApp
+        val (_, job) = paired(m)
+        rule.runOnIdle { job.cancel(); m.openRemote = true }
+        rule.onNodeWithText("Set up").performClick(); rule.waitForIdle(); shot("phone-sync-off")
+        rule.onNodeWithText("Off").performClick()
+        soon { app.sync.state[m.user.tvs.single().id] == PhoneSync.State.WAITING }; shot("phone-sync-waiting")
+        rule.runOnIdle { app.host.sync.reply(true); app.sync.show(true, app.scope) }
+        soon { !m.user.tvs.single().sync.waiting && app.sync.state[m.user.tvs.single().id] == PhoneSync.State.DONE }; shot("phone-sync-on")
+        rule.runOnIdle { m.setLanguage("ar") }; shot("ar-sync"); rule.runOnIdle { m.setLanguage("") }
+        val tv = m.user.tvs.single()
+        rule.runOnIdle { app.sync.people[tv.id] = listOf(SyncPerson("x", "Sara"), SyncPerson("y", "Omar")) }
+        rule.onNodeWithText("Who are you on the TV?").assertExists(); shot("phone-sync-who")
+        rule.runOnIdle { app.sync.turn(tv, false); app.sync.show(false, app.scope) }
+        soon { !m.user.phones.single().sync.on }
+        rule.runOnIdle { app.host.show(false) }
     }
 
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun changesToACopy() {

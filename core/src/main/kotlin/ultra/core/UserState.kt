@@ -23,6 +23,9 @@ data class UserState(
     val finished: Set<String> = emptySet(),
     /** Films and series that were really watched, the newest first. Suggestions come from these. */
     val history: List<String> = emptyList(),
+    val marks: Map<String, Mark> = emptyMap(),
+    /** Counts the changes to what is shared between devices. */
+    val rev: Long = 0,
     /** The people who use the app, when there are several. The fields above are those of [profile]. */
     val profiles: List<Profile> = emptyList(),
     val profile: String = "",

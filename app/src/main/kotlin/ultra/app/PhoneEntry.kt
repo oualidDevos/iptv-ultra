@@ -74,6 +74,10 @@ input:focus-visible,button:focus-visible{outline:2px solid #f4f4f0}.kinds{displa
 form:has([value=m3u]:checked) .xtream,form:has([value=xtream]:checked) .m3u{display:none}
 </style></head><body><div class="bars"></div><main>$body</main></body></html>"""
 
+/** Shown when the phone has no app that knows the link. Without it, the phone would look in the Play Store. */
+internal fun needsApp(version: String) = """<p class="problem">${esc(tr("This phone has no Iptv Ultra, or an old one. Install version %s or newer, then come back to this page.", version))}</p>
+<p><a href="https://raw.githubusercontent.com/oualidDevos/iptv-ultra/app/iptv-ultra.apk">${esc(tr("Download Iptv Ultra"))}</a></p>"""
+
 /** Takes a playlist, or everything from the app on the phone. [add] and [copy] say what went wrong, or null. */
 class PhoneEntry(private val copy: (String) -> String? = { null }, private val add: (Source) -> String?) : PhonePage(MAX_BACKUP) {
     override fun receive(body: String) = copy(body)
@@ -82,8 +86,8 @@ class PhoneEntry(private val copy: (String) -> String? = { null }, private val a
     override fun above(r: Request): String {
         val to = r.headers["host"].orEmpty() + path
         if (!isHomeAddress(to)) return ""
-        return """<h1>${esc(tr("Copy from this phone"))}</h1><p>${esc(tr("If Iptv Ultra is on this phone, send its playlists, favorites and settings to the TV."))}</p>
-<a class="copy" href="intent://copy?to=$to#Intent;scheme=iptvultra;package=io.github.oualiddevos.iptvultra;end">${esc(tr("Copy everything"))}</a><hr>"""
+        return """<h1>${esc(tr("Copy from this phone"))}</h1><p>${esc(tr("If Iptv Ultra is on this phone, send its playlists, favorites and settings to the TV."))}</p>${if (r.query == "old") needsApp("0.9") else ""}
+<a class="copy" href="intent://copy?to=$to#Intent;scheme=iptvultra;package=io.github.oualiddevos.iptvultra;S.browser_fallback_url=${java.net.URLEncoder.encode("http://$to?old", "UTF-8")};end">${esc(tr("Copy everything"))}</a><hr>"""
     }
 
     override val title get() = tr("Add a playlist")

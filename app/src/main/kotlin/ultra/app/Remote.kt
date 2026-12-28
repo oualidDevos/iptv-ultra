@@ -19,7 +19,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -48,8 +51,16 @@ class RemoteHost(private val context: Context, private val m: Model, private val
     private var server: LocalServer? = null
     private var told: NsdManager.RegistrationListener? = null
     private var visible = false
+    val sync = SyncDesk(m)
+    private var closing: Job? = null
 
-    fun show(on: Boolean) { visible = on; if (!on) desk.offer = null; update() }
+    fun show(on: Boolean) { 
+        closing?.cancel(); closing = null
+        if (!on) { desk.offer = null; desk.typed = null }
+        // A phone that shares gets a moment to fetch where the film was left.
+        if (!on && server != null && m.user.phones.any { it.sync.on }) closing = scope.launch { delay(12_000); visible = false; update() }
+        else { visible = on; update() }
+    }
 
     /** The address for the code on screen, by which one phone can be paired. What follows the # is never sent over the network. */
     fun offer(): String? {
@@ -58,13 +69,23 @@ class RemoteHost(private val context: Context, private val m: Model, private val
         val port = server?.port ?: return null
         return lanAddress()?.let { "http://$it:$port/$code#$key" }
     }
-    fun endOffer() { desk.offer = null; update() }
+    fun endOffer() { desk.offer = null; desk.typed = null; update() }
+
+    /** A code to type on the phone instead, once [offer] was called. It holds no port, so there is none when another app has ours. */
+    suspend fun typedOffer(): String? {
+        if (server?.port != PORT) return null
+        val c = lanAddress()?.let(ShortCode::of) ?: return null
+        val key = withContext(Dispatchers.Default) { c.key() }
+        if (desk.offer == null) return null
+        desk.typed = key
+        return c.shown
+    }
 
     /** Runs the server only while somebody could use it. */
     fun update() {
         val wanted = visible && (desk.offer != null || m.user.phones.isNotEmpty())
         if (wanted && server == null) {
-            server = runCatching { LocalServer(PORT, handle = ::answer) }.getOrNull() ?: return
+            server = runCatching { LocalServer(PORT, 6 * 1024 * 1024, ::answer) }.getOrNull() ?: return
             if (m.user.device.isEmpty()) m.change { it.copy(device = UUID.randomUUID().toString().take(8)) }
             val info = NsdServiceInfo().apply { serviceName = m.user.device; serviceType = SERVICE; port = server!!.port }
             val l = object : NsdManager.RegistrationListener {
@@ -81,17 +102,17 @@ class RemoteHost(private val context: Context, private val m: Model, private val
     }
 
     private fun answer(r: Request, reply: Reply) {
-        if (r.method == "GET" && r.path == "/$code") return reply.send(200, page().toByteArray(), mapOf("Content-Type" to "text/html; charset=utf-8", "Cache-Control" to "no-store"))
-        val id = if (r.path == "/$code/pair") "" else r.path.takeIf { it.startsWith("/r/") }?.substring(3)
+        if (r.method == "GET" && r.path == "/$code") return reply.send(200, page(r.query == "old").toByteArray(), mapOf("Content-Type" to "text/html; charset=utf-8", "Cache-Control" to "no-store"))
+        val id = if (r.path == "/$code/pair" || r.path == "/pair") "" else r.path.takeIf { it.startsWith("/r/") }?.substring(3)
         val back = if (id == null || r.method != "POST") null else desk.answer(id, r.body)
         if (back == null) reply.send(404, ByteArray(0), emptyMap()) else reply.send(200, back.toByteArray(), mapOf("Content-Type" to "text/plain"))
     }
 
     /** Opens the app on the phone. The key is in the address, where only the phone sees it. */
-    private fun page() = phoneHtml("""<h1>${esc(tr("Phone as remote"))}</h1><p id="text">${esc(tr("Control the TV and type on it with Iptv Ultra on this phone."))}</p>
+    private fun page(old: Boolean) = phoneHtml("""<h1>${esc(tr("Phone as remote"))}</h1>${if (old) needsApp("0.18") else ""}<p id="text">${esc(tr("Control the TV and type on it with Iptv Ultra on this phone."))}</p>
 <a class="copy" id="go" href="#">${esc(tr("Use this phone"))}</a>
 <script>var k=location.hash.slice(1),a=document.getElementById('go');
-if(/^[A-Za-z0-9_-]{22}$/.test(k))a.href='intent://remote?to='+location.host+location.pathname+'&key='+k+'#Intent;scheme=iptvultra;package=io.github.oualiddevos.iptvultra;end';
+if(/^[A-Za-z0-9_-]{22}$/.test(k))a.href='intent://remote?to='+location.host+location.pathname+'&key='+k+'#Intent;scheme=iptvultra;package=io.github.oualiddevos.iptvultra;S.browser_fallback_url='+encodeURIComponent(location.origin+location.pathname+'?old#'+k)+';end';
 else{a.style.display='none';document.getElementById('text').textContent=${"\""}${esc(tr("Scan the code on the TV again with your phone's camera."))}${"\""}}</script>""")
 
     private fun <T> onMain(what: () -> T): T = runBlocking(Dispatchers.Main) { what() }
@@ -101,7 +122,8 @@ else{a.style.display='none';document.getElementById('text').textContent=${"\""}$
         RemoteView(id = m.user.device, name = deviceName(context))
     }
 
-    private fun act(a: RemoteAsk): RemoteView {
+    private fun act(phone: Paired, a: RemoteAsk): RemoteView {
+        sync.answer(phone, a)?.let { return RemoteView(data = it) }
         val key = when (a.act) { "key" -> buttons[a.text]; "done" -> KeyEvent.KEYCODE_DPAD_DOWN; else -> null }
         if (key != null) press(key)
         return onMain {
@@ -151,60 +173,24 @@ else{a.style.display='none';document.getElementById('text').textContent=${"\""}$
 
 fun deviceName(context: Context): String = runCatching { Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull()?.ifBlank { null } ?: Build.MODEL ?: "Android"
 
-/** The phone's side: sends what is pressed and typed to the TV, one after the other. */
-class RemoteControl(private val context: Context, private val m: Model) {
+/** The phone's way to its TVs, for one ask after the other. */
+class TvLine(private val context: Context) {
     private val http = OkHttpClient.Builder().connectTimeout(2, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).proxy(java.net.Proxy.NO_PROXY).build()
+    /** For much at once, which takes a slow TV a while. */
+    private val patient = http.newBuilder().readTimeout(40, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()
+    private val lock = Mutex()
+    private var long = false
     private val line = RemoteLine { to, body ->
-        http.newCall(okhttp3.Request.Builder().url("http://$to").post(body.toRequestBody("text/plain".toMediaType())).build()).execute().use { r -> if (r.isSuccessful) r.body.string() else "" }
-    }
-    /** Presses that wait. Past a few they are dropped, so that the TV doesn't go on moving after the finger is lifted. */
-    private val waiting = Channel<Pair<String, String>>(5)
-    private var typed: String? = null
-
-    /** What the TV said last, or null while it can't be reached. */
-    var view by mutableStateOf<RemoteView?>(null); private set
-    var problem by mutableStateOf(""); private set
-
-    fun send(act: String, text: String = "") { waiting.trySend(act to text) }
-    /** Only the newest text matters. */
-    fun type(text: String) { typed = text }
-
-    /** Returns what went wrong, or null. */
-    suspend fun pair(to: String, key: String): String? {
-        val tv = try { withContext(Dispatchers.IO) { line.pair(to, key, deviceName(context)) } } catch (e: IOException) { return tr("The TV can't be reached. Are both on the same Wi-Fi?") }
-        if (tv == null) return tr("The TV shows another code now. Scan it again.")
-        view = null
-        m.change { u -> u.copy(tvs = listOf(tv) + u.tvs.filter { it.tvId != tv.tvId }) }
-        return null
+        (if (long) patient else http).newCall(okhttp3.Request.Builder().url("http://$to").post(body.toRequestBody("text/plain".toMediaType())).build()).execute().use { r -> if (r.isSuccessful) r.body.string() else "" }
     }
 
-    /** Runs while the remote is on screen. */
-    suspend fun run(tv: Paired) {
-        var now = tv
-        var refused = 0
-        view = null; problem = ""; typed = null
-        while (waiting.tryReceive().isSuccess) Unit
-        var asked = 0L
-        while (true) {
-            val next = typed?.let { typed = null; "type" to it } ?: waiting.tryReceive().getOrNull() ?: if (System.currentTimeMillis() - asked > 1000) "look" to "" else null
-            if (next == null) { delay(30); continue }
-            try {
-                val v = withContext(Dispatchers.IO) { line.ask(now, next.first, next.second) }
-                asked = System.currentTimeMillis()
-                if (v != null) { view = v; problem = ""; refused = 0; continue }
-                // Another device may have got its address.
-                if (++refused > 2) problem = tr("This phone is no longer paired with the TV. Scan the code on the TV again.")
-            } catch (e: IOException) { if (problem.isEmpty()) problem = tr("Looking for the TV. Iptv Ultra has to be open on it, on the same Wi-Fi.") }
-            view = null
-            while (waiting.tryReceive().isSuccess) Unit
-            val found = find(now.tvId)
-            if (found != null && found != now.address) { now = now.copy(address = found); m.change { u -> u.copy(tvs = u.tvs.map { if (it.id == now.id) now else it }) } } else delay(800)
-        }
-    }
+    suspend fun pair(to: String, key: String) = lock.withLock { withContext(Dispatchers.IO) { line.pair(to, key, deviceName(context)) } }
+    /** Null when what answers isn't the TV. */
+    suspend fun ask(tv: Paired, act: String, text: String = "", much: Boolean = false) = lock.withLock { long = much; try { withContext(Dispatchers.IO) { line.ask(tv, act, text) } } finally { long = false } }
 
     /** Where the TV is now, when it can be found within a few seconds. */
     @Suppress("DEPRECATION") // The newer way needs Android 14
-    private suspend fun find(id: String): String? {
+    suspend fun find(id: String): String? {
         val nsd = context.getSystemService(NsdManager::class.java) ?: return null
         if (id.isEmpty()) return null
         val found = CompletableDeferred<String>()
@@ -224,5 +210,60 @@ class RemoteControl(private val context: Context, private val m: Model) {
         }
         if (runCatching { nsd.discoverServices(SERVICE, NsdManager.PROTOCOL_DNS_SD, l) }.isFailure) return null
         return try { withTimeoutOrNull(4000) { found.await() } } finally { runCatching { nsd.stopServiceDiscovery(l) } }
+    }
+}
+
+/** The phone's side: sends what is pressed and typed to the TV, one after the other. */
+class RemoteControl(private val m: Model, private val line: TvLine) {
+    /** Presses that wait. Past a few they are dropped, so that the TV doesn't go on moving after the finger is lifted. */
+    private val waiting = Channel<Pair<String, String>>(5)
+    private var typed: String? = null
+
+    /** What the TV said last, or null while it can't be reached. */
+    var view by mutableStateOf<RemoteView?>(null); private set
+    var problem by mutableStateOf(""); private set
+
+    fun send(act: String, text: String = "") { waiting.trySend(act to text) }
+    /** Only the newest text matters. */
+    fun type(text: String) { typed = text }
+
+    /** Returns what went wrong, or null. */
+    suspend fun pair(to: String, key: String): String? {
+        val tv = try { line.pair(to, key) } catch (e: IOException) { return tr("The TV can't be reached. Are both on the same Wi-Fi?") }
+        if (tv == null) return tr("The TV shows another code now. Scan it again.")
+        view = null
+        m.change { u -> u.copy(tvs = listOf(tv) + u.tvs.filter { it.tvId != tv.tvId }) }
+        return null
+    }
+
+    /** Pairs with the TV that shows [typed]. Its address starts like the one of this phone. */
+    suspend fun pair(typed: String): String? {
+        val c = ShortCode.read(typed) ?: return tr("The code has 12 letters and numbers.")
+        val here = lanAddress() ?: return tr("Connect this phone to your Wi-Fi first.")
+        return pair("${here.substringBeforeLast('.')}.${c.last}:$PORT", withContext(Dispatchers.Default) { c.key() })
+    }
+
+    /** Runs while the remote is on screen. */
+    suspend fun run(tv: Paired) {
+        var now = tv
+        var refused = 0
+        view = null; problem = ""; typed = null
+        while (waiting.tryReceive().isSuccess) Unit
+        var asked = 0L
+        while (true) {
+            val next = typed?.let { typed = null; "type" to it } ?: waiting.tryReceive().getOrNull() ?: if (System.currentTimeMillis() - asked > 1000) "look" to "" else null
+            if (next == null) { delay(30); continue }
+            try {
+                val v = line.ask(now, next.first, next.second)
+                asked = System.currentTimeMillis()
+                if (v != null) { view = v; problem = ""; refused = 0; continue }
+                // Another device may have got its address.
+                if (++refused > 2) problem = tr("This phone is no longer paired with the TV. Scan the code on the TV again.")
+            } catch (e: IOException) { if (problem.isEmpty()) problem = tr("Looking for the TV. Iptv Ultra has to be open on it, on the same Wi-Fi.") }
+            view = null
+            while (waiting.tryReceive().isSuccess) Unit
+            val found = line.find(now.tvId)
+            if (found != null && found != now.address) { now = now.copy(address = found); m.change { u -> u.copy(tvs = u.tvs.map { if (it.id == now.id) now else it }) } } else delay(800)
+        }
     }
 }

@@ -5,13 +5,13 @@ import kotlin.test.*
 class RemoteTest {
     private var phones = emptyList<Paired>()
     private val done = ArrayList<String>()
-    private fun desk() = RemoteDesk({ phones }, { phones += it; RemoteView(id = "tv1", name = "Living room") }) { done += "${it.act} ${it.text}"; RemoteView(title = "News", field = RemoteField(1, "Search", "a")) }
+    private fun desk() = RemoteDesk({ phones }, { phones += it; RemoteView(id = "tv1", name = "Living room") }) { _, it -> done += "${it.act} ${it.text}"; RemoteView(title = "News", field = RemoteField(1, "Search", "a")) }
     private var tv = desk()
     private val sent = ArrayList<Pair<String, String>>()
     private fun line() = RemoteLine { to, body ->
         sent += to to body
         val path = to.substringAfter('/')
-        tv.answer(if (path.endsWith("/pair")) "" else path.removePrefix("r/"), body) ?: "no"
+        tv.answer(if (path.endsWith("pair")) "" else path.removePrefix("r/"), body) ?: "no"
     }
 
     @Test fun pairsAndControls() {
@@ -27,6 +27,17 @@ class RemoteTest {
         assertEquals("News", line.ask(me, "key", "up")?.title); line.ask(me, "type", "é ok")
         assertEquals(listOf("key up", "type é ok"), done)
         assertTrue(sent.none { "Phone" in it.second || "type" in it.second })
+    }
+
+    @Test fun aCodeCanBeTyped() {
+        val c = assertNotNull(ShortCode.of("192.168.1.237")); assertEquals(237, c.last)
+        assertTrue(Regex("(\\w{4} ){2}\\w{4}").matches(c.shown))
+        val same = assertNotNull(ShortCode.read(" " + c.shown.lowercase().replace('0', 'o').replace('1', 'l')))
+        assertEquals(237, same.last); assertEquals(c.key(), same.key()); assertTrue(Seal.isKey(c.key()))
+        assertNull(ShortCode.read(c.text.drop(1))); assertNull(ShortCode.read("UUUUUUUUUUUU")); assertNull(ShortCode.of("fe80::1"))
+        tv.offer = Seal.newKey(); tv.typed = c.key()
+        assertNotNull(line().pair("192.168.1.237:8898", same.key(), "Phone"))
+        assertNull(tv.offer); assertNull(tv.typed)
     }
 
     @Test fun refusesOthersAndRepeats() {

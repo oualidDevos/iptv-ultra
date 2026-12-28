@@ -10,12 +10,15 @@ data class Personal(
     val positions: Map<String, Position> = emptyMap(),
     val finished: Set<String> = emptySet(),
     val history: List<String> = emptyList(),
+    /** When each of these was set or taken away, by kind and key (Sync.kt). */
+    val marks: Map<String, Mark> = emptyMap(),
 ) {
     fun without(sourceId: String): Personal {
         val p = "$sourceId/"
         return Personal(
             favorites.filterNot { it.startsWith(p) }.toSet(), recent.filterNot { it.startsWith(p) }, positions.filterKeys { !it.startsWith(p) },
             finished.filterNot { it.startsWith(p) }.toSet(), history.filterNot { it.startsWith(p) },
+            marks.filterKeys { !it.startsWith(p, 2) },
         )
     }
 
@@ -28,7 +31,7 @@ data class Personal(
             favorites + other.favorites.moved(), (recent + other.recent.moved()).distinct().take(60), positions,
             // Something finished on one device may have been started again on the other.
             (finished + other.finished.moved()) - positions.keys,
-            (history + other.history.moved()).distinct().take(60),
+            (history + other.history.moved()).distinct().take(60), marks,
         )
     }
 }
@@ -37,8 +40,8 @@ data class Personal(
 @Serializable
 data class Profile(val id: String, val name: String, val color: Int = 0, val data: Personal = Personal())
 
-val UserState.personal get() = Personal(favorites, recent, positions, finished, history)
-fun UserState.with(p: Personal) = copy(favorites = p.favorites, recent = p.recent, positions = p.positions, finished = p.finished, history = p.history)
+val UserState.personal get() = Personal(favorites, recent, positions, finished, history, marks)
+fun UserState.with(p: Personal) = copy(favorites = p.favorites, recent = p.recent, positions = p.positions, finished = p.finished, history = p.history, marks = p.marks)
 
 /** Who is using the app, or null while nobody made a profile. */
 val UserState.person get() = profiles.firstOrNull { it.id == profile }

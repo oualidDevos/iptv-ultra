@@ -14,6 +14,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -41,6 +42,8 @@ fun Root(m: Model, pip: (() -> Unit)?) = CompositionLocalProvider(LocalLayoutDir
     val kept = rememberSaveableStateHolder()
     when {
         !m.ready -> Unit
+        m.typingCode -> TypeCodePage(m)
+        m.openSync -> SyncPage(m)
         m.openRemote -> RemotePage(m)
         m.full && playing -> PlayerScreen(m, pip)
         m.user.sources.isEmpty() || m.addingSource -> AddSource(m)
@@ -69,6 +72,7 @@ fun Root(m: Model, pip: (() -> Unit)?) = CompositionLocalProvider(LocalLayoutDir
     if (!m.full) Notice(m, Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 24.dp else 84.dp))
     m.copyTo?.let { CopyDialog(m, it) }
     m.pairWith?.let { (to, key) -> PairDialog(m, to, key) }
+    if (LocalTv.current && !m.pip) (LocalContext.current.applicationContext as UltraApp).host.sync.let { d -> d.asking?.let { ShareDialog(d, it) } }
     m.due?.let { if (!m.pip) DueDialog(m, it) }
     if (m.openUpdate) m.update?.let { UpdateDialog(m, it) }
 } }

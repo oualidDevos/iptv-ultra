@@ -11,7 +11,7 @@ import kotlinx.serialization.json.Json
 
 /** A device that was paired with this one. [key] is known to these two only. */
 @Serializable
-data class Paired(val id: String, val name: String, val key: String, /** Where a TV was last found. */ val address: String = "")
+data class Paired(val id: String, val name: String, val key: String, /** Where a TV was last found. */ val address: String = "", /** What is kept the same on both. */ val sync: SyncLink = SyncLink())
 
 /** What the phone asks of the TV. [session] and [n] make sure that nothing is done twice when somebody sends it again. */
 @Serializable
@@ -32,6 +32,8 @@ data class RemoteView(
     val id: String = "", val name: String = "",
     val title: String = "", val under: String = "", val playing: Boolean = false, val plays: Boolean = false, val live: Boolean = false,
     val volume: Boolean = false, val field: RemoteField? = null,
+    /** What belongs to sharing (Sync.kt). */
+    val data: String = "",
 )
 
 /** Closes messages so that only the other device can read or make them. */
@@ -58,22 +60,48 @@ object Seal {
     } catch (e: GeneralSecurityException) { null } catch (e: IllegalArgumentException) { null }
 }
 
+/** A code that is short enough to type: the last number of the TV's address, and 52 bits by which both sides make the same key. */
+class ShortCode private constructor(val text: String, val last: Int) {
+    /** Takes a moment on purpose, so that trying all codes takes too long for anybody who listens in. */
+    fun key(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(
+        javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(javax.crypto.spec.PBEKeySpec(text.toCharArray(), "iptvultra pair".toByteArray(), 100_000, 128)).encoded)
+    /** In groups, for reading. */
+    val shown get() = text.chunked(4).joinToString(" ")
+
+    companion object {
+        // Without I, L, O and U, which are taken for others.
+        private const val SIGNS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+        fun of(address: String): ShortCode? {
+            val last = address.substringAfterLast('.').toIntOrNull()?.takeIf { it in 0..255 } ?: return null
+            val n = (last.toLong() shl 52) or (SecureRandom().nextLong() and ((1L shl 52) - 1))
+            return ShortCode((11 downTo 0).map { SIGNS[(n shr it * 5 and 31).toInt()] }.joinToString(""), last)
+        }
+        /** Null while it isn't complete. Small letters, spaces and signs that look alike don't matter. */
+        fun read(typed: String): ShortCode? {
+            val t = typed.uppercase().filter { it.isLetterOrDigit() }.replace('O', '0').replace('I', '1').replace('L', '1')
+            if (t.length != 12 || t.any { it !in SIGNS }) return null
+            return ShortCode(t, t.fold(0L) { n, c -> n * 32 + SIGNS.indexOf(c) }.shr(52).toInt())
+        }
+    }
+}
+
 private val json = Json { ignoreUnknownKeys = true }
 private fun <T> read(s: kotlinx.serialization.KSerializer<T>, text: String): T? = try { json.decodeFromString(s, text) } catch (e: IllegalArgumentException) { null }
 
 /** The side of the TV: does what paired phones ask, and nothing else. */
-class RemoteDesk(private val phones: () -> List<Paired>, private val onPair: (Paired) -> RemoteView, private val act: (RemoteAsk) -> RemoteView) {
+class RemoteDesk(private val phones: () -> List<Paired>, private val onPair: (Paired) -> RemoteView, private val act: (Paired, RemoteAsk) -> RemoteView) {
     private val session = Seal.newKey()
     private val last = HashMap<String, Long>()
     /** The key in the code on screen, while a phone may be paired. It works once. */
     @Volatile var offer: String? = null
+    /** The same for the code that can be typed. */
+    @Volatile var typed: String? = null
 
     /** The answer to what was sent to [id], or null when it isn't from a paired phone. [id] is empty for pairing. */
     fun answer(id: String, body: String): String? {
         if (id.isEmpty()) {
             val key = synchronized(this) {
-                val k = offer ?: return null
-                Seal.open(k, "pair", body)?.let { offer = null; k to it }
+                listOfNotNull(offer, typed).firstNotNullOfOrNull { k -> Seal.open(k, "pair", body)?.let { k to it } }?.also { offer = null; typed = null }
             } ?: return null
             val asked = read(Paired.serializer(), key.second) ?: return null
             val phone = Paired(Seal.newKey(), asked.name.take(60), Seal.newKey())
@@ -82,7 +110,7 @@ class RemoteDesk(private val phones: () -> List<Paired>, private val onPair: (Pa
         val phone = phones().firstOrNull { it.id == id } ?: return null
         val ask = Seal.open(phone.key, "ask", body)?.let { read(RemoteAsk.serializer(), it) } ?: return null
         val fresh = ask.session == session && synchronized(last) { (ask.n > (last[id] ?: 0)).also { if (it) last[id] = ask.n } }
-        val view = (if (fresh) act(ask) else RemoteView(done = false, n = synchronized(last) { last[id] ?: 0 })).copy(session = session)
+        val view = (if (fresh) act(phone, ask) else RemoteView(done = false, n = synchronized(last) { last[id] ?: 0 })).copy(session = session)
         return Seal.close(phone.key, "view ${ask.n}", json.encodeToString(RemoteView.serializer(), view))
     }
 }

@@ -39,7 +39,8 @@ fun PhonesPage(m: Model, onClose: () -> Unit) {
     val back = remember { FocusRequester() }
     var address by remember { mutableStateOf<String?>(null) }
     // Each code pairs one phone.
-    LaunchedEffect(m.user.phones.size) { address = host.offer() }
+    var short by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(m.user.phones.size) { short = null; address = host.offer(); short = host.typedOffer() }
     DisposableEffect(Unit) { onDispose { host.endOffer() } }
     LaunchedEffect(Unit) { runCatching { back.requestFocus() } }
     Row(Modifier.fillMaxSize()) {
@@ -49,13 +50,14 @@ fun PhonesPage(m: Model, onClose: () -> Unit) {
                 T(tr("Phone as remote"), Modifier.padding(start = 8.dp), 22.sp, bold = true)
             }
             T(tr("Iptv Ultra on your phone can move around on this TV, and what you type on the phone appears here."), color = Mute)
-            T(tr("1. Install Iptv Ultra on the phone, version %s or newer.", "0.18"))
+            T(tr("1. Install Iptv Ultra on the phone, version %s or newer.", "0.19"))
             T(tr("2. Point the phone's camera at the code and open the page."))
             T(tr("3. Press Use this phone, then Connect."))
             if (m.user.phones.isNotEmpty()) T(tr("Phones that can control this TV"), Modifier.padding(top = 12.dp), 18.sp, bold = true)
             m.user.phones.forEach { p ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    T(p.name, Modifier.weight(1f), lines = 1)
+                    Column(Modifier.weight(1f)) { T(p.name, lines = 1); if (p.sync.on) T(tr("In sync with this TV"), size = 14.sp, color = Mute) }
+                    if (p.sync.on) Action(tr("Stop sharing")) { host.sync.share(p.id, false) }
                     Action(tr("Remove")) { m.change { u -> u.copy(phones = u.phones.filter { it.id != p.id }) } }
                 }
             }
@@ -63,7 +65,10 @@ fun PhonesPage(m: Model, onClose: () -> Unit) {
         Column(Modifier.width(300.dp).padding(top = 28.dp, end = 28.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
             val a = address
             if (a == null) T(tr("This TV is not on a network."))
-            else { QrCode(a); T(tr("The phone has to be on the same Wi-Fi."), size = 15.sp, color = Mute) }
+            else {
+                QrCode(a); T(tr("The phone has to be on the same Wi-Fi."), size = 15.sp, color = Mute)
+                short?.let { T(tr("Or type this code on the phone, in Iptv Ultra under Settings, Phone as remote:"), size = 15.sp, color = Mute); LeftToRight { T(it, size = 22.sp, bold = true) } }
+            }
         }
     }
 }
@@ -90,6 +95,33 @@ fun PairDialog(m: Model, to: String, key: String) {
     }
 }
 
+/** On the phone: pairs without the camera and the browser. */
+@Composable
+fun TypeCodePage(m: Model) {
+    val close = { m.typingCode = false }
+    BackHandler(onBack = close)
+    val control = (LocalContext.current.applicationContext as UltraApp).control
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf("") }
+    fun connect() {
+        if (busy) return
+        busy = true
+        scope.launch { problem = control.pair(text).orEmpty(); busy = false; if (problem.isEmpty()) { close(); if (m.full) m.closePlayer(); m.openRemote = true } }
+    }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconPress(Icons.Back, tr("Close"), onClick = close)
+            T(tr("Connect to a TV"), Modifier.padding(start = 8.dp), 22.sp, bold = true)
+        }
+        T(tr("On the TV, open Iptv Ultra, then Settings, then Phone as remote. The code is under the picture. The TV needs version %s or newer.", "0.19"), color = Mute)
+        Field(text, { text = it; problem = "" }, tr("Code on the TV"), ime = ImeAction.Done, onDone = ::connect)
+        if (problem.isNotEmpty()) T(problem, color = Bars[0])
+        Action(if (busy) tr("Connecting") else tr("Connect"), main = true, enabled = !busy) { connect() }
+    }
+}
+
 /** On the phone: the remote itself. */
 @Composable
 fun RemotePage(m: Model) {
@@ -111,6 +143,7 @@ fun RemotePage(m: Model) {
             IconPress(Icons.More, tr("More")) { menu = true }
         }
         if (c.problem.isNotEmpty()) T(c.problem, Modifier.fillMaxWidth().background(Panel, Round).padding(14.dp))
+        SyncOffer(m, tv)
         TypeOnTv(c)
         LeftToRight {
             Column(Modifier.background(Panel, RoundedPad).padding(10.dp)) {
@@ -141,6 +174,7 @@ fun RemotePage(m: Model) {
         }
     }
     if (menu) ChoiceDialog(tr("TVs"), m.user.tvs.mapIndexed { i, t -> Choice(t.name, i == 0) { m.change { u -> u.copy(tvs = listOf(t) + (u.tvs - t)) } } } +
+        Choice(tr("Phone and TV in sync")) { m.openSync = true } + Choice(tr("Connect to a TV")) { m.typingCode = true } +
         Choice(tr("Forget %s", tv.name)) { m.change { u -> u.copy(tvs = u.tvs.filter { it.id != tv.id }) } }) { menu = false }
 }
 

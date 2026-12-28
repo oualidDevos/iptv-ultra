@@ -300,8 +300,13 @@ fun SettingsScreen(m: Model) {
             if (LocalTv.current) {
                 T(tr("Move around and type on this TV with Iptv Ultra on your phone."), color = Mute)
                 Action(if (m.user.phones.isEmpty()) tr("Connect a phone") else tr("Phones"), Icons.Remote) { guarded { phones = true } }
-            } else if (m.user.tvs.isEmpty()) T(tr("Control your TV and type on it with this phone. On the TV, open Iptv Ultra, then Settings, then Phone as remote, and scan the code with this phone's camera."), color = Mute)
-            else Action(tr("Open the remote"), Icons.Remote) { m.openRemote = true }
+            } else if (m.user.tvs.isEmpty()) {
+                T(tr("Control your TV and type on it with this phone. On the TV, open Iptv Ultra, then Settings, then Phone as remote, and scan the code with this phone's camera."), color = Mute)
+                Action(tr("Type the code instead"), Icons.Remote) { m.typingCode = true }
+            } else {
+                Action(tr("Open the remote"), Icons.Remote) { m.openRemote = true }
+                Action(tr("Phone and TV in sync"), Icons.Refresh) { m.openSync = true }
+            }
 
             T(tr("Copy and backup"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             if (LocalTv.current) {

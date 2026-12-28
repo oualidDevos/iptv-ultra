@@ -22,7 +22,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import ultra.core.*
 
-const val VERSION = "0.18"
+const val VERSION = "0.19"
 /** Where new versions can be published: as a release on GitHub, or as files on the branch "app" with a description of the same form. */
 private val RELEASES = listOf("https://api.github.com/repos/oualidDevos/iptv-ultra/releases/latest", "https://raw.githubusercontent.com/oualidDevos/iptv-ultra/app/latest.json")
 const val USER_AGENT = "IptvUltra/$VERSION (Android) ExoPlayer"
@@ -132,7 +132,7 @@ class Store(private val context: Context) {
     fun backup(u: UserState): Backup {
         var room = MAX_BACKUP / 2L
         val files = u.sources.filter { it.type == SourceType.M3U_FILE }.map { it to File(dir, "${it.id}.m3u") }.filter { (_, f) -> f.isFile && f.length() < room.also { _ -> room -= f.length() } }
-        return Backup(u.copy(phones = emptyList(), tvs = emptyList(), device = ""), files.associate { (s, f) -> s.id to f.readText(Charsets.ISO_8859_1) })
+        return Backup(u.copy(phones = emptyList(), tvs = emptyList(), device = "", rev = 0).forEveryone { it.copy(marks = emptyMap()) }, files.associate { (s, f) -> s.id to f.readText(Charsets.ISO_8859_1) })
     }
     fun keepFile(id: String, text: String) = File(dir, "$id.m3u").writeText(text, Charsets.ISO_8859_1)
 
