@@ -23,6 +23,8 @@ class UltraApp : Application(), SingletonImageLoader.Factory {
     val recorder: Recorder by lazy { Recorder(this, scope) }
     val playback by lazy { Playback(this, scope, casting).also { p -> p.recorded = recorder::tape; recorder.watched = p::tapeOf } }
     val model by lazy { Model(store, playback, downloads, reminders, recorder, scope) }
+    val host by lazy { RemoteHost(this, model, scope) }
+    val control by lazy { RemoteControl(this, model) }
 
     /** Pictures are kept smaller in memory, and fewer are unpacked at once, so that a TV has room and time left for moving around. */
     override fun newImageLoader(context: PlatformContext): ImageLoader {

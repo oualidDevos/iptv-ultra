@@ -438,6 +438,58 @@ class ScreensTest {
         rule.runOnIdle { m.go(Tab.LIVE); m.play(live[0], live); m.go(Tab.HOME); assertNotNull(m.playback.item) }; back(); rule.runOnIdle { assertNull(m.playback.item) }
     }
 
+    /** The TV and the phone are the same app here, connected over the real protocol. */
+    private fun soon(until: () -> Boolean) = rule.waitUntil(10_000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(40)); until() }
+    private fun paired(m: Model): Pair<RemoteControl, kotlinx.coroutines.Job> {
+        val app = RuntimeEnvironment.getApplication() as UltraApp
+        var said: String? = "nothing"
+        rule.runOnIdle {
+            app.host.show(true)
+            val (to, key) = assertNotNull(app.host.offer()).substringAfter("://").split('#')
+            app.scope.launch { said = app.control.pair("127.0.0.1:" + to.substringAfter(':'), key) }
+        }
+        soon { said != "nothing" }; assertNull(said)
+        assertEquals(m.user.phones.single().key, m.user.tvs.single().key)
+        val job = app.scope.launch { app.control.run(m.user.tvs.single()) }
+        soon { app.control.view != null }
+        return app.control to job
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvIsControlledByAPhone() {
+        val m = start(true)
+        rule.runOnIdle { m.go(Tab.SETTINGS) }
+        rule.onNodeWithText("Connect a phone").performScrollTo().performClick(); shot("tv-phones")
+        val (c, job) = paired(m)
+        rule.onNodeWithText("Phones that can control this TV").assertExists()
+        rule.runOnIdle { c.type("nig") }
+        soon { m.tab == Tab.SEARCH && c.view?.field?.text == "nig" }
+        rule.runOnIdle { c.type("night") }
+        soon { c.view?.field?.text == "night" }; rule.mainClock.advanceTimeBy(500); shot("tv-typed-by-phone")
+        rule.onNode(hasSetTextAction()).assertTextContains("night")
+        rule.runOnIdle { m.watch(live[0], live); c.send("channel", "up") }
+        soon { c.view?.title == live[1].name && c.view?.live == true }
+        rule.runOnIdle { c.send("home") }
+        soon { m.tab == Tab.HOME && !m.full && m.playback.item == null }
+        // A phone that was removed can't do anything.
+        rule.runOnIdle { m.change { it.copy(phones = emptyList()) } }
+        soon { c.view == null }
+        rule.runOnIdle { job.cancel(); (RuntimeEnvironment.getApplication() as UltraApp).host.show(false) }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun remoteOnThePhone() {
+        val m = start(false)
+        val (c, job) = paired(m)
+        rule.runOnIdle { job.cancel(); m.go(Tab.HOME) }
+        rule.onNodeWithContentDescription("Open the remote").performClick()
+        soon { c.view != null }; shot("phone-remote")
+        rule.runOnIdle { m.setLanguage("ar") }; shot("ar-remote"); rule.runOnIdle { m.setLanguage("") }
+        rule.onNodeWithContentDescription("Close").assertExists()
+        rule.runOnIdle { m.openRemote = false; m.offerRemote("8.8.8.8:80/abcde", Seal.newKey()) }; rule.waitForIdle()
+        rule.runOnIdle { assertNull(m.pairWith); m.offerRemote("192.168.1.5:8898/abcde", Seal.newKey()) }; rule.waitForIdle()
+        rule.onNodeWithText("Control the TV with this phone?").assertExists(); shot("phone-pair")
+        rule.runOnIdle { m.pairWith = null; (RuntimeEnvironment.getApplication() as UltraApp).host.show(false) }
+    }
+
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun changesToACopy() {
         val asked = java.util.Collections.synchronizedList(ArrayList<String>())
         val server = LocalServer { r, reply ->

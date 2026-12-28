@@ -28,7 +28,7 @@ abstract class PhonePage(maxBody: Int = 64 * 1024) {
             r.method == "POST" -> {
                 val f = parseForm(r.body)
                 val problem = submit(f)
-                if (problem == null) page("<h1>${esc(done)}</h1><p>${esc(tr("You can close this page."))}</p>") else form(f, problem, r)
+                if (problem == null) phoneHtml("<h1>${esc(done)}</h1><p>${esc(tr("You can close this page."))}</p>") else form(f, problem, r)
             }
             else -> form(emptyMap(), "", r)
         }
@@ -49,7 +49,7 @@ abstract class PhonePage(maxBody: Int = 64 * 1024) {
     protected fun field(f: Map<String, String>, name: String, label: String) =
         """<label>${esc(label)}<input name="$name" type="text" value="${esc(f[name].orEmpty())}" dir="ltr" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false"></label>"""
 
-    private fun form(f: Map<String, String>, problem: String, r: Request) = page(
+    private fun form(f: Map<String, String>, problem: String, r: Request) = phoneHtml(
         """${above(r)}<h1>${esc(title)}</h1>
 ${if (problem.isBlank()) "" else """<p class="problem" role="alert">${esc(problem)}</p>"""}
 <form method="post" onsubmit="var b=document.getElementById('go');b.disabled=true;b.textContent=b.dataset.wait">
@@ -57,7 +57,12 @@ ${fields(f)}
 <button id="go" data-wait="${esc(wait)}">${esc(button)}</button></form>""",
     )
 
-    private fun page(body: String) = """<!DOCTYPE html><html lang="${Words.code}" dir="${if (Words.rtl) "rtl" else "ltr"}"><head><meta charset="utf-8">
+
+    private companion object { val random = java.security.SecureRandom().let { s -> kotlin.random.Random(s.nextLong()) } }
+}
+
+/** A page for the browser of a phone. */
+internal fun phoneHtml(body: String) = """<!DOCTYPE html><html lang="${Words.code}" dir="${if (Words.rtl) "rtl" else "ltr"}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Iptv Ultra</title><style>
 body{margin:0;background:#17181a;color:#f4f4f0;font:17px/1.4 system-ui,sans-serif}main{max-width:480px;margin:auto;padding:24px 20px 60px}
 .bars{height:10px;background:linear-gradient(90deg,#e3c62b 0 16.6%,#27b9c2 0 33.3%,#3dae55 0 50%,#c646be 0 66.6%,#e0453a 0 83.3%,#4467db 0)}
@@ -68,9 +73,6 @@ input:focus-visible,button:focus-visible{outline:2px solid #f4f4f0}.kinds{displa
 .copy{display:block;text-align:center;padding:15px;font-weight:700;border-radius:6px;background:#f4f4f0;color:#111213;text-decoration:none}hr{border:0;border-top:2px solid #323538;margin:30px 0}
 form:has([value=m3u]:checked) .xtream,form:has([value=xtream]:checked) .m3u{display:none}
 </style></head><body><div class="bars"></div><main>$body</main></body></html>"""
-
-    private companion object { val random = java.security.SecureRandom().let { s -> kotlin.random.Random(s.nextLong()) } }
-}
 
 /** Takes a playlist, or everything from the app on the phone. [add] and [copy] say what went wrong, or null. */
 class PhoneEntry(private val copy: (String) -> String? = { null }, private val add: (Source) -> String?) : PhonePage(MAX_BACKUP) {
@@ -144,7 +146,7 @@ class PhoneInfoKey(private val save: (String) -> String?) : PhonePage() {
         """<p><a href="$TMDB_KEY_PAGE" target="_blank" rel="noreferrer">${esc(tr("Get your key on themoviedb.org"))}</a></p>${field(f, "key", tr("TMDB API key"))}"""
 }
 
-private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+internal fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
 fun hostOf(url: String) = url.substringAfter("://").substringBefore('/').substringBefore(':')
 

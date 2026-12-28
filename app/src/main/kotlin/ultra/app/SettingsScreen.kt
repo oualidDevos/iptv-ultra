@@ -213,21 +213,27 @@ private fun InfoSetup(m: Model) {
 @Composable
 private fun PhonePanel(address: String, more: String = "") = Column(Modifier.width(300.dp).padding(top = 28.dp, end = 28.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
     T(tr("Easier with your phone"), size = 20.sp, bold = true)
-    val code = remember(address) { qr(address) }
-    Canvas(Modifier.size(170.dp).background(Color.White).padding(12.dp)) {
-        val side = size.width / code.size
-        // A little overlap, so that no lines show between the squares.
-        code.forEachIndexed { y, row -> row.forEachIndexed { x, on -> if (on) drawRect(Color.Black, Offset(x * side, y * side), Size(side + 0.6f, side + 0.6f)) } }
-    }
+    QrCode(address)
     T(tr("Point its camera at the code, or open this address in its browser. The phone has to be on the same Wi-Fi."), size = 15.sp, color = Mute)
     LeftToRight { T(address, size = 15.sp, bold = true) }
     if (more.isNotEmpty()) T(more, size = 15.sp)
 }
 
 @Composable
+internal fun QrCode(address: String) {
+    val code = remember(address) { qr(address) }
+    Canvas(Modifier.size(170.dp).background(Color.White).padding(12.dp)) {
+        val side = size.width / code.size
+        // A little overlap, so that no lines show between the squares.
+        code.forEachIndexed { y, row -> row.forEachIndexed { x, on -> if (on) drawRect(Color.Black, Offset(x * side, y * side), Size(side + 0.6f, side + 0.6f)) } }
+    }
+}
+
+@Composable
 fun SettingsScreen(m: Model) {
     var newPin by remember { mutableStateOf(false) }
     var language by remember { mutableStateOf(false) }
+    var phones by remember { mutableStateOf(false) }
     var managing by remember { mutableStateOf(false) }
     var person by remember { mutableStateOf<Profile?>(null) }
     var editing by remember { mutableStateOf(false) }
@@ -242,6 +248,7 @@ fun SettingsScreen(m: Model) {
     if (m.settingUpSubtitles) return SubtitleSetup(m)
     if (m.settingUpInfo) return InfoSetup(m)
     if (managing) return ManageGroups(m) { managing = false }
+    if (phones) return PhonesPage(m) { phones = false }
     if (editing) return PersonPage(m, person) { editing = false }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -288,6 +295,13 @@ fun SettingsScreen(m: Model) {
                 }
                 T(tr("Locked groups stay hidden until the PIN is entered. Pick them under Choose groups."), color = Mute)
             }
+
+            T(tr("Phone as remote"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            if (LocalTv.current) {
+                T(tr("Move around and type on this TV with Iptv Ultra on your phone."), color = Mute)
+                Action(if (m.user.phones.isEmpty()) tr("Connect a phone") else tr("Phones"), Icons.Remote) { guarded { phones = true } }
+            } else if (m.user.tvs.isEmpty()) T(tr("Control your TV and type on it with this phone. On the TV, open Iptv Ultra, then Settings, then Phone as remote, and scan the code with this phone's camera."), color = Mute)
+            else Action(tr("Open the remote"), Icons.Remote) { m.openRemote = true }
 
             T(tr("Copy and backup"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             if (LocalTv.current) {

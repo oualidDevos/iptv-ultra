@@ -35,6 +35,11 @@ data class UserState(
     val matchRate: Boolean = true,
     /** Brings channels to the same loudness. */
     val sameVolume: Boolean = true,
+    /** Phones that may control this TV, and TVs that this phone controls, the one used last first. */
+    val phones: List<Paired> = emptyList(),
+    val tvs: List<Paired> = emptyList(),
+    /** By which paired phones find this TV on the network. */
+    val device: String = "",
     /** Changes to another copy of a channel that fails or keeps freezing. */
     val backupChannels: Boolean = true,
     val lockedGroups: Set<String> = emptySet(),

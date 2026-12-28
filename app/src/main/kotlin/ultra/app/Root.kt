@@ -41,6 +41,7 @@ fun Root(m: Model, pip: (() -> Unit)?) = CompositionLocalProvider(LocalLayoutDir
     val kept = rememberSaveableStateHolder()
     when {
         !m.ready -> Unit
+        m.openRemote -> RemotePage(m)
         m.full && playing -> PlayerScreen(m, pip)
         m.user.sources.isEmpty() || m.addingSource -> AddSource(m)
         m.choosing -> PeopleScreen(m)
@@ -67,6 +68,7 @@ fun Root(m: Model, pip: (() -> Unit)?) = CompositionLocalProvider(LocalLayoutDir
     m.leaving?.let { LeaveDialog(m, it) }
     if (!m.full) Notice(m, Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 24.dp else 84.dp))
     m.copyTo?.let { CopyDialog(m, it) }
+    m.pairWith?.let { (to, key) -> PairDialog(m, to, key) }
     m.due?.let { if (!m.pip) DueDialog(m, it) }
     if (m.openUpdate) m.update?.let { UpdateDialog(m, it) }
 } }

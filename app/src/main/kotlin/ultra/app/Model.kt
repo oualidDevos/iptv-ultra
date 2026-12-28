@@ -396,6 +396,22 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         }
     }
 
+    // Phone as remote
+
+    /** On a phone: whether the remote is on screen, and the TV whose code was just scanned, with its key. */
+    var openRemote by mutableStateOf(false)
+    var pairWith by mutableStateOf<Pair<String, String>?>(null)
+    /** On a TV: what a phone typed while no text field had the focus. */
+    var phoneSearch by mutableStateOf<String?>(null)
+
+    /** Opened by the link on the page of a TV. */
+    fun offerRemote(to: String, key: String) {
+        scope.launch {
+            while (!ready) delay(50)
+            if (isHomeAddress(to) && Seal.isKey(key)) pairWith = to to key else notice = tr("That address is not a TV on your Wi-Fi.")
+        }
+    }
+
     /** Runs something that can fail and says how it went. */
     private suspend fun <T> trying(done: String, what: suspend () -> T) {
         try { withContext(Dispatchers.IO) { what() }; notice = done }
@@ -615,6 +631,11 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     suspend fun find(query: String, onPart: (Results) -> Unit) {
         val (l, f, s) = Triple(live, films, series)
         val time = now
+        // The first time, going through all movies takes a slow TV a while. The channels need not wait for that.
+        if (naming.withLock { Same(f) !in names }) {
+            val channels = withContext(Dispatchers.Default) { val job = coroutineContext[Job]; namesOf(l) { it.name }.find(query, 40) { job?.ensureActive() } }
+            if (channels.isNotEmpty()) onPart(Results(query, channels, emptyList(), emptyList(), emptyList(), false))
+        }
         val first = withContext(Dispatchers.Default) {
             val job = coroutineContext[Job]
             val check = { job?.ensureActive() ?: Unit }

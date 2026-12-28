@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -147,6 +148,10 @@ fun SearchScreen(m: Model) {
     var text by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
+    val field = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // Typed on a paired phone. From here on the field has the focus, and takes the rest itself.
+    LaunchedEffect(m.phoneSearch) { m.phoneSearch?.let { text = it; m.phoneSearch = null; runCatching { field.requestFocus() }; keyboard?.hide() } }
     LaunchedEffect(text) { delay(250); query = text.trim() }
     val speak = remember { Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM) }
     val canSpeak = remember { speak.resolveActivity(context.packageManager) != null }
@@ -155,7 +160,7 @@ fun SearchScreen(m: Model) {
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Row(Modifier.padding(4.dp, 14.dp, 4.dp, 8.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
-            Field(text, { text = it }, tr("Search channels, programmes, movies and series"), Modifier.weight(1f), ime = ImeAction.Search)
+            Field(text, { text = it }, tr("Search channels, programmes, movies and series"), Modifier.weight(1f).focusRequester(field), ime = ImeAction.Search)
             if (canSpeak) IconPress(Icons.Mic, tr("Search by voice"), base = Raised, size = 50.dp) { runCatching { listen.launch(speak) } }
         }
         SearchResults(m, query)

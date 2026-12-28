@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -20,9 +21,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import ultra.core.Kind
 import ultra.core.bestRefreshRate
 
@@ -60,7 +64,17 @@ class MainActivity : ComponentActivity() {
     private fun openFrom(i: Intent?) {
         i?.getStringExtra(EXTRA_REMINDER)?.let(model::watchReminder)
         i?.data?.takeIf { it.scheme == "iptvultra" && it.host == "copy" }?.getQueryParameter("to")?.let(model::offerCopy)
+        i?.data?.takeIf { it.scheme == "iptvultra" && it.host == "remote" }?.let { d -> model.offerRemote(d.getQueryParameter("to").orEmpty(), d.getQueryParameter("key").orEmpty()) }
     }
+
+    /** The volume buttons of the phone change the volume of the TV while the remote is on screen. */
+    private fun tvVolume(code: Int): String? {
+        val control = (application as UltraApp).control
+        if (tv || !model.openRemote || control.view?.volume != true) return null
+        return when (code) { KeyEvent.KEYCODE_VOLUME_UP -> "up"; KeyEvent.KEYCODE_VOLUME_DOWN -> "down"; else -> null }
+    }
+    override fun onKeyDown(code: Int, e: KeyEvent): Boolean { (application as UltraApp).control.send("volume", tvVolume(code) ?: return super.onKeyDown(code, e)); return true }
+    override fun onKeyUp(code: Int, e: KeyEvent) = tvVolume(code) != null || super.onKeyUp(code, e)
 
     private fun fullScreen(on: Boolean) {
         if (!tv) requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -103,6 +117,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         (application as UltraApp).visible = true
         model.lookForUpdate()
+        if (tv) lifecycleScope.launch { while (!model.ready) delay(50); if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) (application as UltraApp).host.show(true) }
         model.cameBack()
         // Being connected is what lets the service show media controls and keep playing after the app is left.
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
@@ -110,6 +125,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (tv) (application as UltraApp).host.show(false)
         (application as UltraApp).visible = false
         val p = model.playback
         p.savePosition()

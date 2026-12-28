@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
@@ -198,6 +199,14 @@ fun Field(
     val focus = LocalFocusManager.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val now by rememberUpdatedState(value to onChange)
+    // What a phone types replaces the keyboard of the TV, which covers half of the screen.
+    if (LocalTv.current) DisposableEffect(focused) {
+        val t = if (focused) Typing.Target(label, secret, { now.first }) { now.second(it); keyboard?.hide() } else null
+        if (t != null) Typing.target = t
+        onDispose { if (t != null && Typing.target === t) Typing.target = null }
+    }
     Column(modifier, Arrangement.spacedBy(6.dp)) {
         T(label, size = 14.sp, color = Mute)
         BasicTextField(
@@ -262,6 +271,9 @@ object Icons {
     val Lock = line("M6 11h12v9H6z M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11")
     val Mic = line("M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z M5.5 11a6.5 6.5 0 0 0 13 0 M12 17.5V21")
     val Plus = line("M12 5v14 M5 12h14")
+    val Undo = line("M8 5L4 9l4 4 M4 9h10a5.500 5.500 0 0 1 0 11H9")
+    val Minus = line("M5 12h14")
+    val Remote = line("M8 3h8v18H8z M12 6.500a1.800 1.800 0 1 0 0 3.600a1.800 1.800 0 1 0 0-3.600z M11 14h2 M11 17.500h2")
     val Close = line("M6 6l12 12 M18 6L6 18")
     val Refresh = line("M20 12a8 8 0 1 1-2.3-5.6 M20 3v5h-5")
     val Full = line("M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5")

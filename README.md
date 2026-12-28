@@ -28,6 +28,7 @@ A personal IPTV player for Android phones and Android TV, in one app. It is a pl
 - Downloads of movies and episodes, Chromecast, programme reminders
 - On a TV, adding a playlist from a phone by QR code
 - English, French and Arabic (`Words.kt`; a test fails when a text has no translation)
+- The phone as remote and keyboard for the TV, paired by QR code, with every message encrypted (`Remote.kt`)
 - Backup channels: another copy of a channel takes over when it fails or keeps freezing (`Copies.kt`)
 - Sleep timer, playback speed, subtitle size, opening a stream in another app
 - PIN lock that hides groups

@@ -29,6 +29,7 @@ fun HomeScreen(m: Model, wide: Boolean) {
         if (!wide) Row(Modifier.padding(16.dp, 8.dp, 8.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Column(Modifier.width(IntrinsicSize.Max), Arrangement.spacedBy(5.dp)) { T("Iptv Ultra", size = 24.sp, bold = true); ColourBars(Modifier.fillMaxWidth(), 4.dp) } }
             m.user.person?.let { p -> Press({ m.askWho() }, Modifier.size(48.dp), label = tr("%s, switch person", p.name), pad = PaddingValues(0.dp), align = Alignment.Center) { Face(p, 32.dp) } }
+            if (m.user.tvs.isNotEmpty()) IconPress(Icons.Remote, tr("Open the remote")) { m.openRemote = true }
             IconPress(Icons.Settings, tr("Settings")) { m.go(Tab.SETTINGS) }
         }
         if (m.library.isEmpty) return Empty(if (m.busy.isNotBlank()) tr("One moment") else tr("Nothing here yet"), m.busy.ifBlank { tr("Your provider's list is empty.") }) {

@@ -21,8 +21,8 @@ android {
         // Android 17 asks apps that target it for a permission to reach the home network, which casting,
         // adding a playlist from a phone and servers at home all need. Until then it comes with INTERNET.
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.17"
+        versionCode = 18
+        versionName = "0.18"
     }
     signingConfigs {
         if (signing.isNotEmpty()) create("release") {
