@@ -144,3 +144,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pictures-windows, path: pictures }
+
+  # Puts the installers on the repository's download page. Only when the message of the commit asks for it.
+  publish:
+    needs: [mac, windows]
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[publish desktop]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^val appVersion = "\(.*\)"/\1/p' desktop/build.gradle.kts)
+          # Marked as a pre-release, so that the Android app never takes it for its own newest version.
+          gh release create "desktop-v$version" --prerelease --target "$GITHUB_SHA" --title "Iptv Ultra $version for Mac and Windows" --notes-file desktop/RELEASE.md \
+            files/Iptv-Ultra-mac-arm64.dmg files/Iptv-Ultra-mac-x64.dmg files/Iptv-Ultra-windows.exe

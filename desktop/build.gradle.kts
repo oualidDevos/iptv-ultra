@@ -7,7 +7,7 @@ plugins {
     id("org.jetbrains.compose") version "1.13.0"
 }
 
-val appVersion = "0.1.0"
+val appVersion = "0.1.1"
 
 kotlin { jvmToolchain(21) }
 
@@ -40,7 +40,8 @@ compose.desktop.application {
     nativeDistributions {
         targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
         packageName = "Iptv Ultra"
-        packageVersion = "1.0.0" // Installers for macOS can't start with 0; the app shows its own version.
+        // Installers for macOS cannot start with 0, so 0.1.1 is 1.1.1 here. It has to grow, or Windows will not install over an older one.
+        packageVersion = "1." + appVersion.substringAfter(".")
         description = "Iptv Ultra"
         vendor = "Iptv Ultra"
         modules("java.naming", "java.net.http", "java.sql", "jdk.crypto.ec", "jdk.unsupported", "jdk.accessibility")
