@@ -162,7 +162,12 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         rewind = Rewind(minOf(t.tape.start, at), at, t.tape.end, behind < lag + 10_000)
     }
 
-    private fun endTape() { tape?.close(); tape = null; rewind = null }
+    /** The stream of a channel that is being recorded, which can be watched too. */
+    var recorded: (Item) -> LiveTape? = { null }
+    /** The stream that plays now, when it is one that can be recorded too. */
+    fun tapeOf(i: Item) = tape?.takeIf { item?.id == i.id && hasPlayed }
+
+    private fun endTape() { tape?.leave(); tape = null; rewind = null }
 
     /** Plays the tape from [p] on. */
     private fun playTape(t: LiveTape, p: ultra.core.Point?, start: Boolean) {
@@ -278,13 +283,8 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         val it = item ?: return
         endTape(); lag = -1; pictureTimes.clear()
         val a = attempts[attempt]
-        val headers = it.headers
-        val network = DefaultHttpDataSource.Factory()
-            .setUserAgent(headers["User-Agent"] ?: USER_AGENT)
-            .setDefaultRequestProperties(headers - "User-Agent")
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000).setReadTimeoutMs(20_000)
-        val shared = if (remote) casting.relay.address(a.url, headers) else a.url
+        val network = network(it)
+        val shared = if (remote) casting.relay.address(a.url, it.headers) else a.url
         if (shared == null) { message = tr("Connect to the same Wi-Fi as the Chromecast first."); status = Status.ERROR; return }
         val media = media(it, shared, a.mime)
         if (remote) {
@@ -296,7 +296,11 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
             castWatch = scope.launch { delay(25_000); if (!hasPlayed) castFailed() }
             return
         }
-        if (it.kind == Kind.LIVE && !direct && a.url.startsWith("http") && a.url !in untaped && rewinds()) LiveTape.begin(context, a.url, network)?.let { t -> tape = t; return playTape(t, null, start) }
+        if (it.kind == Kind.LIVE && !direct) recorded(it)?.let { t ->
+            t.watch(); tape = t
+            return playTape(t, if (t.tape.isEmpty) null else t.tape.point(t.tape.end - 8_000), start)
+        }
+        if (it.kind == Kind.LIVE && !direct && a.url.startsWith("http") && a.url !in untaped && rewinds()) LiveTape.begin(context, a.url, network)?.let { t -> tape = t; t.watch(); t.start(); return playTape(t, null, start) }
         val source = item?.let(offline)?.second ?: DefaultDataSource.Factory(context, network)
         local.setMediaSource(DefaultMediaSourceFactory(source).setLoadErrorHandlingPolicy(loadErrors).createMediaSource(media))
         if (resumeAt > 0) local.seekTo(resumeAt)
@@ -408,3 +412,11 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         }
     }
 }
+
+/** Reaches the provider the way a playlist asks for. */
+@OptIn(UnstableApi::class)
+fun network(i: Item): DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
+    .setUserAgent(i.headers["User-Agent"] ?: USER_AGENT)
+    .setDefaultRequestProperties(i.headers - "User-Agent")
+    .setAllowCrossProtocolRedirects(true)
+    .setConnectTimeoutMs(15_000).setReadTimeoutMs(20_000)

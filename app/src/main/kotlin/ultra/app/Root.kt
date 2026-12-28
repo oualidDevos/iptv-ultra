@@ -56,6 +56,7 @@ fun Root(m: Model, pip: (() -> Unit)?) = CompositionLocalProvider(LocalLayoutDir
         }
     }
     if (m.pinAsk != null) PinDialog(tr("Enter your PIN"), tr("This is locked."), { m.pinAsk = null }, m::answerPin)
+    m.leaving?.let { LeaveDialog(m, it) }
     if (!m.full) Notice(m, Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 24.dp else 84.dp))
     m.copyTo?.let { CopyDialog(m, it) }
     m.due?.let { if (!m.pip) DueDialog(m, it) }
@@ -73,6 +74,20 @@ private fun CopyDialog(m: Model, to: String) {
                 Action(if (busy) tr("Copying") else tr("Copy"), main = true, enabled = !busy) { busy = true; scope.launch { m.sendCopy(to); m.copyTo = null } }
                 Action(tr("Cancel"), enabled = !busy) { m.copyTo = null }
             }
+        }
+    }
+}
+
+@Composable
+private fun LeaveDialog(m: Model, go: () -> Unit) = Dialog({ m.leaving = null }) {
+    val stay = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { stay.requestFocus() } }
+    Column(Modifier.widthIn(max = 460.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
+        T(tr("Stop the recording?"), size = 22.sp, bold = true)
+        T(tr("Your account allows one device at a time, so you can't watch something else while recording."), color = Mute)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Action(tr("Keep recording"), modifier = Modifier.focusRequester(stay), main = true) { m.leaving = null }
+            Action(tr("Stop and watch")) { m.leaving = null; go() }
         }
     }
 }

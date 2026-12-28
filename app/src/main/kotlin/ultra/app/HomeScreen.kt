@@ -51,6 +51,10 @@ fun HomeScreen(m: Model, wide: Boolean) {
                 Poster(s?.name ?: p.item.name, s?.poster.orEmpty().ifBlank { p.item.logo }, Modifier.width(120.dp), p.at.toFloat() / p.length, under = if (s != null) p.item.name else "") { m.watch(p.item) }
             }
             row("now", tr("On now"), channels) { c -> OnNow(m, c, if (films.isEmpty() && c === channels.first()) Modifier.focusRequester(first) else Modifier) { m.watch(c, channels) } }
+            row("recorded", tr("Recordings"), m.recorder.all.take(15)) { r ->
+                val i = m.recorder.item(r)
+                Poster(r.title, "", Modifier.width(120.dp), m.user.position(i.id)?.let { it.at.toFloat() / it.length }, under = r.channel.name) { m.watch(i, listOf(i)) }
+            }
             films("films", tr("Picked for you"), m.filmPicks.forYou.mapNotNull(filmPicks::get))
             series("series", tr("Series for you"), m.seriesPicks.forYou.mapNotNull(seriesPicks::get))
             films("newFilms", tr("New movies"), m.newFilms)

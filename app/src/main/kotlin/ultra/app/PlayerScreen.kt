@@ -56,6 +56,7 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
     val p = m.playback
     val item = p.item ?: return
     val live = item.kind == Kind.LIVE
+    val recording = if (live) m.recording(item) else null
     var controls by remember { mutableStateOf(true) }
     var touched by remember { mutableIntStateOf(0) }
     var resize by remember { mutableIntStateOf(0) }
@@ -146,7 +147,8 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     T(if (live) "${item.number}  ${item.name}" else item.name, size = 24.sp, bold = true, lines = 1)
                     val under = m.seriesOf(item)?.name ?: item.group
-                    if (under.isNotBlank()) T(under, color = Mute, lines = 1)
+                    if (recording != null) T(tr("Recording"), color = OnAir, bold = true, lines = 1)
+                    else if (under.isNotBlank()) T(under, color = Mute, lines = 1)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     T(clock(m.now), size = 22.sp, bold = true)
@@ -173,6 +175,9 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
                     if (!p.remote && p.choices(C.TRACK_TYPE_AUDIO).size > 1) IconPress(Icons.Audio, tr("Sound track"), size = 54.dp) { choosing = C.TRACK_TYPE_AUDIO }
                     if (!p.remote && (!live || p.choices(C.TRACK_TYPE_TEXT).isNotEmpty())) IconPress(Icons.Subtitles, tr("Subtitles"), size = 54.dp) { choosing = C.TRACK_TYPE_TEXT }
                     IconPress(Icons.Info, tr("Description"), size = 54.dp) { scope.launch { about = aboutPlaying(m, item) } }
+                    if (live && !p.remote) IconPress(Icons.Record, if (recording != null) tr("Stop recording") else tr("Record"), base = if (recording != null) OnAir else Color.Transparent, size = 54.dp) {
+                        if (recording != null) { m.recorder.stop(recording.id); m.notice = tr("Recording saved.") } else menu = "Record"
+                    }
                     if (live) IconPress(if (m.user.isFavorite(item.id)) Icons.StarOn else Icons.Star, tr("Favorite"), size = 54.dp) { m.change { it.toggleFavorite(item.id) }; touched++ }
                     CastButton(p, 54.dp)
                     if (pip != null && !p.remote) IconPress(Icons.Pip, tr("Small window"), size = 54.dp, onClick = pip)
@@ -231,6 +236,7 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
         // PlayerView modes: 0 fit, 4 zoom, 3 fill
         "Picture shape" -> ChoiceDialog(tr("Picture shape"), listOf(0 to tr("Whole picture"), 4 to tr("Fill the screen, cut the edges"), 3 to tr("Stretch")).map { (k, v) -> Choice(v, resize == k) { resize = k } }, close)
         "Speed" -> ChoiceDialog(tr("Speed"), listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).map { f -> Choice(if (f == 1f) tr("Normal") else "${f.toString().removeSuffix(".0")}x", p.speed == f) { p.changeSpeed(f) } }, close)
+        "Record" -> RecordDialog(m, item, close)
         "Sleep timer" -> ChoiceDialog(tr("Sleep timer"), listOf(0, 15, 30, 45, 60, 90, 120).map { n -> Choice(if (n == 0) tr("Off") else tr("Stop in %s minutes", n), n == 0 && m.sleepAt == null) { m.sleepIn(n) } }, close)
         "Text size" -> ChoiceDialog(tr("Text size"), listOf(tr("Small"), tr("Normal"), tr("Large")).mapIndexed { i, v -> Choice(v, m.user.subtitleSize == i) { m.change { it.copy(subtitleSize = i) } } }, close)
     }
@@ -247,6 +253,17 @@ private fun OwnSubtitles(m: Model, modifier: Modifier) {
         text, modifier.padding(horizontal = 24.dp).background(if (m.user.subtitleBox) Color.Black.copy(alpha = 0.75f) else Color.Transparent, Round).padding(10.dp, 4.dp),
         TextStyle(Color.White, size.sp, FontWeight.Bold, fontFamily = Sofia, textAlign = TextAlign.Center, textDirection = TextDirection.Content, lineHeight = (size * 1.25f).sp, shadow = Shadow(Color.Black, Offset(0f, 1f), 7f)),
     )
+}
+
+/** How long to record what is on. */
+@Composable
+private fun RecordDialog(m: Model, item: ultra.core.Item, onClose: () -> Unit) {
+    val now = System.currentTimeMillis()
+    val on = m.programme(item)?.takeIf { it.end > now }
+    ChoiceDialog(tr("Record"), listOfNotNull(
+        on?.let { Choice(tr("This programme, until %s", clock(it.end))) { m.record(item, it.end + LATE, it) } },
+        Choice(tr("Until I stop it")) { m.record(item, Recorder.FOREVER) },
+    ) + listOf(30, 60, 120, 180).map { n -> Choice(tr("%s minutes", n)) { m.record(item, now + n * 60_000L) } }, onClose)
 }
 
 @Composable

@@ -315,9 +315,25 @@ fun GuideScreen(m: Model, wide: Boolean) {
                 val on = m.now in p.start until p.end
                 Action(if (on) tr("Watch now") else tr("Go to channel"), Icons.Play, Modifier.focusRequester(ok), main = true) { detail = null; m.play(c, list); m.full = m.playback.item?.id == c.id }
                 if (p.start > m.now + MINUTE) RemindButton(m, c, p) { detail = null }
+                if (p.end > m.now) RecordButton(m, c, p) { detail = null }
                 if (c.archiveDays > 0) Action(tr("Past programmes"), Icons.Replay) { detail = null; m.openArchive = c }
             }
         }
+    }
+}
+
+/** Records a programme that is on, or sets one that is still to come. */
+@Composable
+private fun RecordButton(m: Model, c: Item, p: Programme, onDone: () -> Unit) {
+    if (p.start <= m.now) {
+        val r = m.recording(c)
+        return Action(if (r != null) tr("Stop recording") else tr("Record"), Icons.Record) { if (r != null) m.recorder.stop(r.id) else m.record(c, p.end + LATE, p); onDone() }
+    }
+    val set = m.user.plan(c, p) != null
+    Action(if (set) tr("Cancel the recording") else tr("Record"), Icons.Record) {
+        m.togglePlan(c, p)
+        if (!set) m.notice = tr("It will be recorded. Keep this device on and connected.")
+        onDone()
     }
 }
 

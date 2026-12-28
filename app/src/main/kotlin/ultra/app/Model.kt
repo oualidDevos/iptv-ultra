@@ -25,6 +25,8 @@ enum class Tab(val label: String) { HOME("Home"), LIVE("Live"), GUIDE("Guide"), 
 const val ALL = "All"
 const val FAVORITES = "Favorites"
 const val RECENT = "Recent"
+/** Programmes often end a little later than the guide says, so a recording goes on for a while. */
+const val LATE = 3 * 60_000L
 
 /** The settings that decide which titles are listed, apart from the ones that change all the time while watching. */
 private data class Rules(val source: String?, val locked: Set<String>, val hidden: Set<String>, val sorts: List<Sort>)
@@ -38,7 +40,7 @@ fun <T> List<String>.pick(from: List<T>, id: (T) -> String): List<T> {
 }
 
 /** Everything the screens show. It belongs to the app, so it survives rotation. */
-class Model(private val store: Store, val playback: Playback, val downloads: Downloads, private val alarms: Reminders, private val scope: CoroutineScope) {
+class Model(private val store: Store, val playback: Playback, val downloads: Downloads, private val alarms: Reminders, val recorder: Recorder, private val scope: CoroutineScope) {
     var user by mutableStateOf(UserState()); private set
     var library by mutableStateOf(Library()); private set
     var guide by mutableStateOf<Guide>(emptyMap()); private set
@@ -118,6 +120,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         playback.onEnd = { if (it.kind == Kind.EPISODE && canStep(1)) step(1) }
         playback.offline = { downloads.offline(user.key(it.id)) }
         playback.rewinds = { user.rewindLive }
+        recorder.onProblem = { notice = it }
         playback.levels = { user.sameVolume }
         playback.languages = { user.audioLanguage to user.subtitleLanguage }
         playback.onLanguage = { type, l -> change { if (type == androidx.media3.common.C.TRACK_TYPE_TEXT) it.copy(subtitleLanguage = l) else it.copy(audioLanguage = l) } }
@@ -176,7 +179,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     }
 
     /** Adds what TMDB says to what the provider says. */
-    suspend fun richer(film: Item, d: Details?): Details? = if (film.id.startsWith("xc|")) d else extra(film.name, false, d?.tmdb ?: 0)?.let { (d ?: Details()) + it } ?: d
+    suspend fun richer(film: Item, d: Details?): Details? = if (film.id.startsWith("xc|") || film.id.startsWith("rec|")) d else extra(film.name, false, d?.tmdb ?: 0)?.let { (d ?: Details()) + it } ?: d
     suspend fun richer(s: Series, d: Details): Details = extra(s.name, true, d.tmdb)?.let { d + it } ?: d
     /** Everything about a film, as far as it can be had. */
     suspend fun facts(film: Item): Details? = richer(film, try { details(film) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null })
@@ -228,6 +231,56 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         if (on) alarms.set(r) else alarms.cancel(r)
         change { u -> u.copy(reminders = u.reminders.filter { it.id != r.id && it.programme.end > now } + if (on) listOf(r) else emptyList()) }
     }
+
+    // Recording
+
+    /** What is being recorded of this channel. */
+    fun recording(item: Item) = recorder.of(user.source?.id.orEmpty(), item.id)
+
+    /** Records a channel from now on, or the rest of [programme] with what was already watched of it. */
+    fun record(item: Item, until: Long, programme: Programme? = null) {
+        val on = programme ?: guide.forItem(item).at(System.currentTimeMillis())
+        begin(user.source?.id.orEmpty(), item, on?.title ?: item.name, on?.about.orEmpty(), until, programme?.start)
+    }
+
+    private fun begin(source: String, item: Item, title: String, about: String, until: Long, since: Long? = null) {
+        val again = recorder.start(source, item, title, about, until, since)
+        if (recorder.of(source, item.id) == null) return
+        notice = tr("Recording %s", title)
+        // Watching goes on over the stream of the recording, since the provider would otherwise see two devices.
+        if (again && playback.item?.id == item.id && !playback.remote) playback.tryAgain()
+        if (devices == 0) scope.launch { runCatching { account() } }
+    }
+
+    /** Sets a programme that is still to come to be recorded, or cancels that. */
+    fun togglePlan(item: Item, p: Programme) = togglePlan(Reminder(user.source?.id.orEmpty(), item, p))
+    fun togglePlan(r: Reminder) {
+        val on = user.plans.none { it.id == r.id }
+        if (on) alarms.set(r, true) else alarms.cancel(r, true)
+        change { u -> u.copy(plans = u.plans.filter { it.id != r.id && it.programme.end > now } + if (on) listOf(r) else emptyList()) }
+    }
+
+    /** The time of a planned recording has come. Programmes often end a little late. */
+    fun record(r: Reminder) {
+        scope.launch {
+            while (!ready) delay(50)
+            if (user.plans.none { it.id == r.id }) return@launch
+            change { u -> u.copy(plans = u.plans.filter { it.id != r.id }) }
+            if (r.programme.end > System.currentTimeMillis()) begin(r.source, r.item, r.programme.title, r.programme.about, r.programme.end + LATE)
+        }
+    }
+
+    fun deleteRecording(r: Recorded) {
+        val i = recorder.item(r)
+        if (playback.item?.id == i.id) { playback.stop(); full = false }
+        recorder.delete(r.id)
+        change { u -> u.copy(positions = u.positions.filterKeys { !it.endsWith("/${i.id}") }) }
+    }
+
+    /** How many devices the account may use at once, or 0 when that isn't known. */
+    private var devices = 0
+    /** Asked before something is played that would cut off a recording: what to do then. */
+    var leaving by mutableStateOf<(() -> Unit)?>(null)
 
     fun watchReminder(id: String) {
         scope.launch {
@@ -354,6 +407,11 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
 
     fun play(item: Item, from: List<Item> = emptyList(), startOver: Boolean = false) {
         if (!allowed(item)) { pinAsk = { play(item, from, startOver) }; return }
+        // With one device at a time, another stream would cut the recording off.
+        val others = recorder.busy.filter { it.source == user.source?.id && it.channel.id != item.id }
+        if (devices == 1 && others.isNotEmpty() && item.url.startsWith("http") && downloads.offline(user.key(item.id)) == null) {
+            leaving = { others.forEach { recorder.stop(it.id) }; play(item, from, startOver) }; return
+        }
         when {
             from.isNotEmpty() -> zapList = from
             zapList.any { it.id == item.id } -> Unit
@@ -509,14 +567,16 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     fun removeSource(id: String) {
         val current = user.source?.id == id
         if (current) { playback.stop(); loading?.cancel(); busy = "" }
-        user.reminders.filter { it.source == id }.forEach(alarms::cancel)
+        user.reminders.filter { it.source == id }.forEach { alarms.cancel(it) }
+        user.plans.filter { it.source == id }.forEach { alarms.cancel(it, true) }
+        recorder.busy.filter { it.source == id }.forEach { recorder.stop(it.id) }
         downloads.all.keys.filter { it.startsWith("$id/") }.forEach(downloads::remove)
         change { it.without(id) }
         scope.launch(Dispatchers.IO) { store.delete(id) }
         if (current) { reset(); loading = scope.launch { loadSource() } }
     }
 
-    private fun reset() { group = ALL; openSeries = null; openFilm = null; openArchive = null; openDownloads = false; full = false; zapList = emptyList(); tab = Tab.HOME }
+    private fun reset() { group = ALL; openSeries = null; openFilm = null; openArchive = null; openDownloads = false; full = false; zapList = emptyList(); tab = Tab.HOME; devices = 0 }
 
     suspend fun episodes(s: Series): Pair<Details, List<Episode>> {
         if (s.remoteId.isBlank()) return Details(s.plot) to s.episodes
@@ -531,7 +591,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     }
 
     /** Null for playlists that are not an account. */
-    suspend fun account() = user.source?.takeIf { it.type == SourceType.XTREAM }?.let { s -> withContext(Dispatchers.IO) { store.account(s) } }
+    suspend fun account() = user.source?.takeIf { it.type == SourceType.XTREAM }?.let { s -> withContext(Dispatchers.IO) { store.account(s) }.also { a -> if (user.source?.id == s.id) devices = a.maxConnections.toIntOrNull() ?: 0 } }
 
     fun sleepIn(minutes: Int) {
         sleep?.cancel()
@@ -546,6 +606,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
 
     /** Null when the playlist has no way of telling, which is so for M3U. */
     suspend fun details(film: Item): Details? {
+        if (film.id.startsWith("rec|")) return Details(recorder.all.firstOrNull { "rec|${it.id}" == film.id }?.about.orEmpty())
         if (film.id.startsWith("xc|")) return Details(pastCache[film.id]?.programme?.about.orEmpty())
         val source = user.source?.takeIf { it.type == SourceType.XTREAM } ?: return null
         val key = "${source.id}/${film.id}"

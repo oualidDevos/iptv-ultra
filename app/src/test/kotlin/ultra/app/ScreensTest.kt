@@ -342,6 +342,35 @@ class ScreensTest {
         rule.runOnIdle { m.open(films[0], films) }; wait { rule.onAllNodesWithText("Trailer").fetchSemanticsNodes().isNotEmpty() }; shot("tv-film-info")
     }
 
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun recordsAChannel() {
+        // Packets of a stream whose clock runs a second in every ten.
+        fun ts(k: Int) = ByteArray(188) { 0xff.toByte() }.also { p -> val c = k * 9000L; p[0] = 0x47; p[1] = 1; p[2] = 1; p[3] = 0x30; p[4] = 7; p[5] = 0x10; p[6] = (c shr 25).toByte(); p[7] = (c shr 17).toByte(); p[8] = (c shr 9).toByte(); p[9] = (c shr 1).toByte(); p[10] = 0; p[11] = 0 }
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val server = LocalServer { r, reply -> if (r.path.endsWith(".m3u8")) reply.send(404, ByteArray(0), emptyMap()) else { asked.incrementAndGet(); reply.send(200, (0 until 1300).fold(ByteArray(0)) { a, k -> a + ts(k) }, mapOf("Content-Type" to "video/mp2t")) } }
+        val m = start(false)
+        val c = live[0].copy(url = "http://localhost:${server.port}/a.m3u8", fallbackUrl = "http://localhost:${server.port}/a.ts")
+        rule.runOnIdle { m.show(m.user, m.library.copy(live = listOf(c) + live.drop(1)), guide, time); m.record(c, Recorder.FOREVER) }
+        rule.waitUntil(8000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200)); Thread.sleep(20); (m.recorder.busy.firstOrNull()?.size ?: 0) > 100_000 }; assertTrue(m.notice.startsWith("Recording "))
+        rule.runOnIdle { m.watch(live[1], live) } // nothing says that the account allows one device only
+        rule.runOnIdle { m.full = false; m.openDownloads = true }; shot("phone-recording")
+        rule.onNodeWithContentDescription("Stop recording").performClick()
+        rule.runOnIdle { val r = m.recorder.all.single(); assertTrue(r.end > 0 && r.size > 100_000); assertEquals(r.size, m.recorder.file(r).length()); m.watch(m.recorder.item(r)); assertEquals("rec|${r.id}", m.playback.item?.id); m.full = false }
+        shot("phone-recorded")
+        rule.onNodeWithContentDescription("Delete ", substring = true).performClick(); rule.runOnIdle { assertTrue(m.recorder.all.isEmpty()) }
+        // Planned from the guide, and begun by the alarm.
+        val next = guide.getValue("e0").first { it.start > time + 120_000 }
+        val r = Reminder("s", c, next.copy(start = System.currentTimeMillis() + 600_000, end = System.currentTimeMillis() + 900_000))
+        rule.runOnIdle { m.togglePlan(r); assertEquals(1, org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication().getSystemService(android.app.AlarmManager::class.java)).scheduledAlarms.size) }; shot("phone-planned")
+        rule.runOnIdle { m.record(r) }; wait { m.recording(c) != null }
+        rule.runOnIdle { assertTrue(m.user.plans.isEmpty()); m.recorder.delete(m.recorder.all.single().id); m.go(Tab.GUIDE) }
+        rule.onAllNodesWithContentDescription(next.title).onFirst().performScrollTo().performClick(); shot("phone-guide-record")
+        rule.onNodeWithText("Record").performClick(); rule.runOnIdle { assertEquals(next, m.user.plans.single().programme); m.togglePlan(m.user.plans.single()) }
+        rule.runOnIdle { m.watch(c, listOf(c)) }; rule.onNodeWithContentDescription("Record").performClick(); shot("phone-record-choices")
+        rule.onNodeWithText("Until I stop it").performClick(); wait { m.recording(c) != null }; shot("phone-player-recording")
+        rule.runOnIdle { m.recorder.delete(m.recorder.all.single().id); m.playback.stop(); m.full = false }
+        server.stop()
+    }
+
     @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvWelcome() { start(true, empty = true); shot("tv-welcome") }
 
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun phoneWelcome() { start(false, empty = true); shot("phone-welcome") }

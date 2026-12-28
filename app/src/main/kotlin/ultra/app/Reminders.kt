@@ -15,22 +15,24 @@ import androidx.core.app.NotificationCompat
 import ultra.core.Reminder
 
 const val EXTRA_REMINDER = "reminder"
+/** On an alarm that starts a recording. */
+private const val EXTRA_RECORD = "record"
 private const val CHANNEL = "reminders"
 
 /** Sets the alarms behind programme reminders, a minute before the start. */
 class Reminders(private val context: Context) {
     private val alarms = context.getSystemService(AlarmManager::class.java)
 
-    fun set(r: Reminder) {
+    fun set(r: Reminder, record: Boolean = false) {
         val at = maxOf(r.programme.start - 60_000, System.currentTimeMillis() + 500)
-        if (Build.VERSION.SDK_INT in 31..32 && !alarms.canScheduleExactAlarms()) alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(r))
-        else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(r))
+        if (Build.VERSION.SDK_INT in 31..32 && !alarms.canScheduleExactAlarms()) alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(r, record))
+        else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(r, record))
     }
 
-    fun cancel(r: Reminder) = alarms.cancel(intent(r))
+    fun cancel(r: Reminder, record: Boolean = false) = alarms.cancel(intent(r, record))
 
-    private fun intent(r: Reminder) = PendingIntent.getBroadcast(
-        context, 0, Intent(context, ReminderReceiver::class.java).setData(Uri.parse("reminder:" + Uri.encode(r.id))).putExtra(EXTRA_REMINDER, r.id), PendingIntent.FLAG_IMMUTABLE,
+    private fun intent(r: Reminder, record: Boolean) = PendingIntent.getBroadcast(
+        context, 0, Intent(context, ReminderReceiver::class.java).setData(Uri.parse((if (record) "record:" else "reminder:") + Uri.encode(r.id))).putExtra(if (record) EXTRA_RECORD else EXTRA_REMINDER, r.id), PendingIntent.FLAG_IMMUTABLE,
     )
 }
 
@@ -40,11 +42,18 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as UltraApp
         val user = app.store.user()
+        intent.getStringExtra(EXTRA_RECORD)?.let { id ->
+            val r = user.plans.firstOrNull { it.id == id } ?: return
+            Words.use(user.language)
+            return app.model.record(r)
+        }
         val id = intent.getStringExtra(EXTRA_REMINDER)
         if (id == null) {
             // The device was restarted or the app was updated, which clears all alarms.
-            if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED)
-                user.reminders.filter { it.programme.start > System.currentTimeMillis() }.forEach(app.reminders::set)
+            if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                user.reminders.filter { it.programme.start > System.currentTimeMillis() }.forEach { app.reminders.set(it) }
+                user.plans.filter { it.programme.end > System.currentTimeMillis() }.forEach { app.reminders.set(it, true) }
+            }
             return
         }
         val r = user.reminders.firstOrNull { it.id == id } ?: return

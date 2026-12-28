@@ -255,6 +255,7 @@ object Icons {
     val Subtitles = line("M3 5h18v14H3z M7 12h4 M14 12h3 M7 15.5h7")
     val Shape = line("M3 6h18v12H3z M7 12v-2.5h2.5 M17 12v2.5h-2.5")
     val Pip = line("M3 5h18v14H3z M12 12h6v4h-6z")
+    val Record = line("M12 6.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z", true)
     val Back = line("M15 5l-7 7 7 7", mirror = true)
     val Download = line("M12 4v11 M7 10.5l5 5 5-5 M5 20h14")
     val Bell = line("M6 16.5v-5a6 6 0 0 1 12 0v5l1.5 1.5h-15z M10.5 21h3")

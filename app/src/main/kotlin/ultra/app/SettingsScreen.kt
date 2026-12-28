@@ -295,8 +295,8 @@ fun SettingsScreen(m: Model) {
             }
             T(tr("A backup file holds your logins, so keep it private. Downloads and reminders are not in it."), size = 14.sp, color = Mute)
 
-            T(tr("Downloads"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
-            Action(tr("Movies and episodes on this device"), Icons.Download) { m.openDownloads = true }
+            T(tr("Downloads and recordings"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            Action(tr("What is on this device"), Icons.Download) { m.openDownloads = true }
 
             T(tr("Subtitle search"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             T(if (m.user.subtitleKey.isBlank()) tr("Find subtitles while you watch, with a free OpenSubtitles key.") else tr("Ready. Press the subtitles button while a movie or episode plays."), color = Mute)

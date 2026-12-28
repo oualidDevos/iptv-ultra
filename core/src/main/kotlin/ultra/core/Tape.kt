@@ -49,6 +49,8 @@ class Tape(private val dir: File, private val maxBytes: Long, private val chunk:
     val start get() = synchronized(lock) { points.firstOrNull()?.time ?: 0 }
     /** How long the tape is, in milliseconds since it began. */
     val end get() = synchronized(lock) { time }
+    /** How many bytes were ever written. */
+    val total get() = synchronized(lock) { written }
     val isEmpty get() = synchronized(lock) { written == 0L }
 
     /** The last place at or before [at], or the first one after it when [after]. Null when there is nothing yet. */
@@ -198,7 +200,9 @@ class Feed(
     private val sink: (ByteArray, Int) -> Boolean,
     private val onBreak: () -> Unit, private val onEnd: (IOException?) -> Unit,
     /** How often to try in a row, once something has been received. */
-    private val tries: Int = 6, private val pause: (Long) -> Unit = Thread::sleep,
+    private val tries: () -> Int = { 6 },
+    /** Takes the best of several qualities, instead of leaving such a stream to the player. */
+    private val best: Boolean = false, private val pause: (Long) -> Unit = Thread::sleep,
 ) : Closeable {
     @Volatile private var stopped = false
     @Volatile private var current: InputStream? = null
@@ -219,7 +223,7 @@ class Feed(
             if (stopped) return
             if (!got || problem is NotTapeable) return onEnd(problem ?: IOException("The stream was empty"))
             failed = if (gotNow) 0 else failed + 1
-            if (failed >= tries) return onEnd(problem ?: IOException("The stream ended"))
+            if (failed >= tries()) return onEnd(problem ?: IOException("The stream ended"))
             pause(if (failed == 0) 300 else 1000L shl minOf(failed, 4))
             if (last < 0) onBreak()
         }
@@ -269,8 +273,9 @@ class Feed(
         if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) {
             val kinds = lines.indices.filter { lines[it].startsWith("#EXT-X-STREAM-INF") }.mapNotNull { i -> lines.drop(i + 1).firstOrNull { !it.startsWith("#") } }.distinct()
             // Several qualities, or sound of its own: the player handles those better itself.
-            if (depth > 2 || kinds.size != 1 || lines.any { it.startsWith("#EXT-X-MEDIA") && "URI=" in it && "TYPE=SUBTITLES" !in it }) throw NotTapeable("Several streams")
-            return once(resolve(from, kinds[0]), depth + 1)
+            if (depth > 2 || kinds.isEmpty() || kinds.size > 1 && !best || lines.any { it.startsWith("#EXT-X-MEDIA") && "URI=" in it && "TYPE=SUBTITLES" !in it }) throw NotTapeable("Several streams")
+            val top = lines.indices.filter { lines[it].startsWith("#EXT-X-STREAM-INF") }.maxByOrNull { Regex("""[:,]BANDWIDTH=(\d+)""").find(lines[it])?.groupValues?.get(1)?.toLongOrNull() ?: 0 }!!
+            return once(resolve(from, lines.drop(top + 1).firstOrNull { !it.startsWith("#") } ?: kinds[0]), depth + 1)
         }
         var now = lines
         var base = from

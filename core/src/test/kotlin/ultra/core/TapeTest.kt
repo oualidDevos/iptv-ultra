@@ -66,9 +66,9 @@ class TapeTest {
         assertFailsWith<IOException> { u.read(0, 0, ByteArray(10), 0, 10) }
     }
 
-    private fun feed(answers: (String) -> ByteArray?, tape: Tape, end: (IOException?) -> Unit = {}) {
+    private fun feed(answers: (String) -> ByteArray?, tape: Tape, best: Boolean = false, end: (IOException?) -> Unit = {}) {
         var asked = 0
-        Feed("http://h/live/1.m3u8", { u -> if (asked++ > 60) throw IOException("enough"); Opened(ByteArrayInputStream(answers(u) ?: throw IOException("404")), u) }, tape::write, tape::breakHere, { e -> tape.finish(); end(e) }, 2, {}).run()
+        Feed("http://h/live/1.m3u8", { u -> if (asked++ > 60) throw IOException("enough"); Opened(ByteArrayInputStream(answers(u) ?: throw IOException("404")), u) }, tape::write, tape::breakHere, { e -> tape.finish(); end(e) }, { 2 }, best, {}).run()
     }
 
     @Test fun tapesHls() {
@@ -93,6 +93,28 @@ class TapeTest {
             "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\na.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nb.m3u8", "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:4,\na.ts",
             "#EXTM3U\n#EXT-X-MAP:URI=\"i.mp4\"\n#EXTINF:4,\na.m4s", "<html>not found</html>",
         ).forEach { text -> var why: IOException? = null; feed({ text.toByteArray() }, Tape(dir, 1 shl 20)) { why = it }; assertTrue(why is NotTapeable, text) }
+    }
+
+    @Test fun recordsWithOneClock() {
+        /** A bit of sound with a time, as it is spread over five bytes. */
+        fun sound(ms: Long): ByteArray { val t = (ms * 90) and ((1L shl 33) - 1); return packet(0x102, true, body = bytes(0, 0, 1, 0xc0, 0, 0, 0x80, 0x80, 5, (0x21 or (t shr 30 shl 1).toInt()), (t shr 22).toInt(), ((t shr 14) or 1).toInt(), (t shr 7).toInt(), ((t shl 1) or 1).toInt())) }
+        fun part(from: Long) = (0 until 40).fold(pat + pmt) { a, k -> a + packet(0x101, true, from + k * 100L, k % 10 == 0) + sound(from + k * 100L + 500) }
+        val file = File(dir, "r.ts"); val r = TsFile(file)
+        val wrap = (1L shl 33) / 90
+        listOf(part(wrap - 1000), part(77_000), part(5_000)).forEachIndexed { i, b -> if (i == 2) r.breakHere(); b.toList().chunked(1000).forEach { r.write(it.toByteArray(), it.size) } }
+        r.close(); r.write(pat, 188)
+        val b = file.readBytes(); assertEquals(b.size.toLong(), r.size); assertEquals(3 * 82 * 188, b.size)
+        val times = b.indices.step(188).filter { b[it + 2].toInt() == 2 }.map { o ->
+            val v = { k: Int -> b[o + 13 + k].toLong() and 0xff }
+            ((v(0) shr 1 and 7 shl 30) or (v(1) shl 22) or (v(2) shr 1 shl 15) or (v(3) shl 7) or (v(4) shr 1)) / 90 }
+        assertEquals(1500, times.first()); assertEquals(120, times.size)
+        assertTrue(times.zipWithNext().all { (x, y) -> y - x in 99..700 }, "$times"); assertTrue(r.length in 13_000..14_000)
+    }
+
+    @Test fun takesTheBestForARecording() {
+        val asked = ArrayList<String>(); val t = Tape(dir, 1 shl 20)
+        feed({ u -> asked += u; if (u.endsWith("1.m3u8")) "#EXTM3U\n#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=9,BANDWIDTH=10\na.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=200\nb.m3u8".toByteArray() else null }, t, true)
+        assertEquals("http://h/live/b.m3u8", asked[1])
     }
 
     @Test fun findsRates() {

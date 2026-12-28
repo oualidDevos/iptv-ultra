@@ -261,7 +261,23 @@ fun DownloadInfo.words(): String = when (status) {
     DownloadStatus.FAILED -> tr("Download failed")
 }
 
-/** Films and episodes kept on this device. */
+private fun size(bytes: Long) = if (bytes >= 1_000_000_000) tr("%.1f GB", bytes / 1e9) else tr("%s MB", bytes / 1_000_000)
+private fun day(time: Long): String = java.time.Instant.ofEpochMilli(time).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", Words.locale)) + " " + clock(time)
+
+@Composable
+private fun Entry(title: String, under: String, state: String, remove: String, onRemove: () -> Unit, red: Boolean = false, onClick: () -> Unit) =
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Press(onClick, Modifier.weight(1f), base = Panel, pad = PaddingValues(12.dp, 11.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                T(title, bold = true, lines = 2)
+                T(under, size = 15.sp, dim = true, lines = 2)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { if (red) Glyph(Icons.Record, 16.dp, OnAir); T(state, size = 14.sp, dim = true) }
+            }
+        }
+        IconPress(Icons.Close, remove, size = 52.dp, onClick = onRemove)
+    }
+
+/** Recordings, and films and episodes kept on this device. */
 @Composable
 fun DownloadsPage(m: Model) {
     val list = m.saved
@@ -271,9 +287,24 @@ fun DownloadsPage(m: Model) {
         item {
             Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconPress(Icons.Back, tr("Back"), Modifier.focusRequester(back)) { m.openDownloads = false }
-                T(tr("Downloads"), Modifier.padding(start = 8.dp), 22.sp, bold = true)
+                T(tr("Downloads and recordings"), Modifier.padding(start = 8.dp), 22.sp, bold = true)
             }
         }
+        val plans = m.user.plans.filter { it.programme.end > m.now }.sortedBy { it.programme.start }
+        val recorded = m.recorder.all
+        item { T(tr("Recordings"), Modifier.padding(4.dp, 4.dp, 4.dp, 6.dp), 19.sp, bold = true) }
+        if (plans.isEmpty() && recorded.isEmpty()) item { T(tr("Press the dot while you watch a channel, or a programme in the guide, to record it."), Modifier.padding(4.dp, 0.dp, 4.dp, 10.dp), color = Mute) }
+        items(plans, key = { it.id }) { r ->
+            val p = r.programme
+            Entry(p.title, tr("%1\$s, %2\$s to %3\$s", r.item.name, day(p.start), clock(p.end)), tr("Will be recorded"), tr("Cancel the recording"), { m.togglePlan(r) }) {}
+        }
+        items(recorded, key = { it.id }) { r ->
+            val busy = r.end == 0L
+            val i = m.recorder.item(r)
+            val state = if (busy) m.recorder.until(r)?.let { tr("Recording until %s", clock(it)) } ?: tr("Recording") else tr("%s minutes", ((r.end - r.start) / 60_000).coerceAtLeast(1))
+            Entry(r.title, tr("%1\$s, %2\$s", r.channel.name, day(r.start)), listOf(state, size(r.size), r.problem).filter { it.isNotBlank() }.joinToString("   "), if (busy) tr("Stop recording") else tr("Delete %s", r.title), { if (busy) m.recorder.stop(r.id) else m.deleteRecording(r) }, busy) { m.watch(i, listOf(i)) }
+        }
+        item { T(tr("Movies and episodes"), Modifier.padding(4.dp, 18.dp, 4.dp, 6.dp), 19.sp, bold = true) }
         if (list.isEmpty()) item { Empty(tr("Nothing downloaded yet"), tr("Press the download button on a movie or an episode, and watch it later without internet.")) }
         else item { T(tr("If your provider allows one device at a time, download while you are not watching."), Modifier.padding(horizontal = 8.dp).padding(bottom = 6.dp), color = Mute) }
         items(list, key = { it.key }) { d ->
@@ -283,7 +314,7 @@ fun DownloadsPage(m: Model) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         T(i.name, bold = true, lines = 2)
                         if (d.saved.under.isNotBlank()) T(d.saved.under, size = 15.sp, dim = true, lines = 2)
-                        val size = if (d.bytes >= 1_000_000_000) tr("%.1f GB", d.bytes / 1e9) else tr("%s MB", d.bytes / 1_000_000)
+                        val size = size(d.bytes)
                         T(if (d.status == DownloadStatus.FAILED) tr("Download failed. Press to try again.") else tr("%1\$s, %2\$s", d.words(), size), size = 14.sp, dim = true)
                         if (d.status == DownloadStatus.RUNNING) Progress(d.percent / 100f)
                     }

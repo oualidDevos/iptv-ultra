@@ -44,6 +44,8 @@ data class UserState(
     /** "fr", "ar" or "en", or empty to follow the device. */
     val language: String = "",
     val reminders: List<Reminder> = emptyList(),
+    /** Programmes to be recorded. */
+    val plans: List<Reminder> = emptyList(),
     /** The language chosen last, empty when none was, or [OFF]. */
     val subtitleLanguage: String = "",
     val audioLanguage: String = "",
@@ -70,6 +72,8 @@ data class UserState(
 
     fun reminder(item: Item, p: Programme) = reminders.firstOrNull { it.id == Reminder(source?.id.orEmpty(), item, p).id }
 
+    fun plan(item: Item, p: Programme) = plans.firstOrNull { it.id == Reminder(source?.id.orEmpty(), item, p).id }
+
     fun isHidden(group: String) = key(group) in hiddenGroups
 
     /** Remembers where a film stopped, and forgets it when it was barely started or nearly finished. */
@@ -77,7 +81,7 @@ data class UserState(
         val k = key(item.id)
         if (length <= 0) return this
         val barely = at < 15_000 && at < length / 10
-        val history = if (barely || item.kind == Kind.LIVE || item.id.startsWith("xc|")) history else (listOf(key(item.seriesId.ifBlank { item.id })) + history).distinct().take(60)
+        val history = if (barely || item.kind == Kind.LIVE || item.id.startsWith("xc|") || item.id.startsWith("rec|")) history else (listOf(key(item.seriesId.ifBlank { item.id })) + history).distinct().take(60)
         if (barely || at > length * 95 / 100) return copy(history = history, positions = positions - k, finished = if (at > length * 95 / 100 && item.kind != Kind.LIVE) (finished + k).capped() else finished)
         val all = positions + (k to Position(item, at, length, now))
         return copy(history = history, positions = if (all.size <= 200) all else all.entries.sortedByDescending { it.value.seen }.take(200).associate { it.key to it.value }, finished = finished - k)
@@ -124,6 +128,7 @@ data class UserState(
             currentSource = if (currentSource == sourceId) "" else currentSource,
             favorites = favorites.filterNot { it.startsWith(p) }.toSet(),
             reminders = reminders.filterNot { it.source == sourceId },
+            plans = plans.filterNot { it.source == sourceId },
             subtitleDelays = subtitleDelays.filterKeys { !it.startsWith(p) },
             recent = recent.filterNot { it.startsWith(p) },
             positions = positions.filterKeys { !it.startsWith(p) },
