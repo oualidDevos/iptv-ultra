@@ -1,0 +1,5 @@
+# Android turns these into machine code ahead of time, so that the first use is quick too.
+HSPLultra/app/**->**(**)**
+HSPLultra/core/**->**(**)**
+Lultra/app/**;
+Lultra/core/**;

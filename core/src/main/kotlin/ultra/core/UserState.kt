@@ -75,6 +75,8 @@ data class UserState(
 
     fun key(id: String) = "${source?.id}/$id"
     fun isFavorite(id: String) = key(id) in favorites
+    /** The favorites of this playlist, without its id in front. Quicker than [isFavorite] for going through a long list. */
+    fun favoriteIds(): Set<String> { val p = "${source?.id}/"; return favorites.filter { it.startsWith(p) }.mapTo(HashSet()) { it.substring(p.length) } }
     fun toggleFavorite(id: String) = key(id).let { copy(favorites = if (it in favorites) favorites - it else favorites + it) }
     fun watched(id: String) = copy(recent = (listOf(key(id)) + (recent - key(id))).take(60))
     fun isLocked(group: String) = hasPin && key(group) in lockedGroups

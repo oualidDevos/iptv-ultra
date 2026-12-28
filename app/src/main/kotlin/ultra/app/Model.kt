@@ -9,9 +9,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
 import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
@@ -100,14 +103,24 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     private val rules by derivedStateOf(structuralEqualityPolicy()) {
         user.run { Rules(source?.id, if (hasPin && !unlocked) lockedGroups else emptySet(), hiddenGroups, listOf(sortLive, sortMovies, sortSeries)) }
     }
-    private fun Rules.lists(group: String) = "$source/$group".let { it !in locked && it !in hidden }
+    /** Those that may be listed. Asks once for each group, since a list can have 100,000 titles. */
+    private fun <T> Rules.listed(all: List<T>, group: (T) -> String): List<T> {
+        if (locked.isEmpty() && hidden.isEmpty()) return all
+        val known = HashMap<String, Boolean>()
+        return all.filter { t -> group(t).let { g -> known.getOrPut(g) { "$source/$g".let { it !in locked && it !in hidden } } } }
+    }
+    private fun <T> Rules.groups(all: List<T>, group: (T) -> String): List<String> {
+        val found = LinkedHashSet<String>()
+        all.forEach { found += group(it) }
+        return found.filter { it.isNotBlank() && "$source/$it" !in hidden }
+    }
 
-    val groups by derivedStateOf { val r = rules; library.live.map { it.group }.filter { it.isNotBlank() && "${r.source}/$it" !in r.hidden }.distinct() }
-    val filmGroups by derivedStateOf { val r = rules; library.movies.map { it.group }.filter { it.isNotBlank() && "${r.source}/$it" !in r.hidden }.distinct() }
-    val seriesGroups by derivedStateOf { val r = rules; library.series.map { it.group }.filter { it.isNotBlank() && "${r.source}/$it" !in r.hidden }.distinct() }
-    val live by derivedStateOf { val r = rules; library.live.filter { r.lists(it.group) }.sorted(r.sorts[0], { it.name }, { it.added }, { it.rating }) }
-    val films by derivedStateOf { val r = rules; library.movies.filter { r.lists(it.group) }.sorted(r.sorts[1], { it.name }, { it.added }, { it.rating }) }
-    val series by derivedStateOf { val r = rules; library.series.filter { r.lists(it.group) }.sorted(r.sorts[2], { it.name }, { it.added }, { it.rating }) }
+    val groups by derivedStateOf { rules.groups(library.live) { it.group } }
+    val filmGroups by derivedStateOf { rules.groups(library.movies) { it.group } }
+    val seriesGroups by derivedStateOf { rules.groups(library.series) { it.group } }
+    val live by derivedStateOf { val r = rules; r.listed(library.live) { it.group }.sorted(r.sorts[0], { it.name }, { it.added }, { it.rating }) }
+    val films by derivedStateOf { val r = rules; r.listed(library.movies) { it.group }.sorted(r.sorts[1], { it.name }, { it.added }, { it.rating }) }
+    val series by derivedStateOf { val r = rules; r.listed(library.series) { it.group }.sorted(r.sorts[2], { it.name }, { it.added }, { it.rating }) }
 
     private fun <T> List<T>.sorted(by: Sort, name: (T) -> String, added: (T) -> Long, rating: (T) -> Float) = when (by) {
         Sort.PROVIDER -> this
@@ -159,16 +172,19 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
 
     private data class Tastes(val films: List<Item>, val series: List<Series>, val watched: List<String>, val liked: List<String>, val on: Boolean, val key: String, val language: String)
 
+    /** For work that nobody waits for. On a TV it would otherwise make moving around stutter. */
+    private val slowly = java.util.concurrent.Executors.newFixedThreadPool(2) { r -> Thread { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r.run() }.apply { isDaemon = true } }.asCoroutineDispatcher()
+
     private suspend fun suggest() = snapshotFlow { user.let { u -> Tastes(films, series, u.watchedTitles(), u.favorites.filter { it.startsWith("${u.source?.id}/") }.map { it.substringAfter('/') }, u.suggestions, u.tmdbKey, Words.code) } }.collectLatest { t ->
         val none = !t.on || t.watched.isEmpty() && t.liked.isEmpty()
         if (none) { filmPicks = Picks(); seriesPicks = Picks() }
         delay(300)
-        val (f0, s0) = withContext(Dispatchers.Default) { Taste.newest(t.films, { it.added }, { it.name }) to Taste.newest(t.series, { it.added }, { it.name }) }
+        val (f0, s0) = withContext(slowly) { Taste.newest(t.films, { it.added }, { it.name }) to Taste.newest(t.series, { it.added }, { it.name }) }
         newFilms = f0; newSeries = s0
         if (none) { feature = f0.firstOrNull(); return@collectLatest }
         val day = now / 86_400_000L
-        val (tf, ts) = withContext(Dispatchers.Default) { Taste(t.films.map { it.title() }) to Taste(t.series.map { it.title() }) }
-        val (f, s) = withContext(Dispatchers.Default) { tf.picks(t.watched, t.liked, emptySet(), day) to ts.picks(t.watched, t.liked, emptySet(), day) }
+        val (tf, ts) = withContext(slowly) { Taste(t.films.map { it.title() }) to Taste(t.series.map { it.title() }) }
+        val (f, s) = withContext(slowly) { tf.picks(t.watched, t.liked, emptySet(), day) to ts.picks(t.watched, t.liked, emptySet(), day) }
         filmPicks = f; seriesPicks = s
         feature = f.forYou.take(1).pick(t.films) { it.id }.firstOrNull() ?: f0.firstOrNull { it.id !in t.watched }
         if (t.key.isBlank()) return@collectLatest
@@ -176,7 +192,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         val seen = (t.watched + t.liked).toSet()
         suspend fun better(p: Picks, taste: Taste, series: Boolean, name: (String) -> String?) = p.copy(because = p.because.map { (id, l) ->
             val names = name(id)?.let { extra(it, series) }?.alike.orEmpty()
-            id to if (names.isEmpty()) l else withContext(Dispatchers.Default) { (taste.named(names, id).filter { it !in seen } + l).distinct().take(15) }
+            id to if (names.isEmpty()) l else withContext(slowly) { (taste.named(names, id).filter { it !in seen } + l).distinct().take(15) }
         })
         filmPicks = better(f, tf, false) { id -> t.films.firstOrNull { it.id == id }?.name }
         seriesPicks = better(s, ts, true) { id -> t.series.firstOrNull { it.id == id }?.name }
@@ -221,8 +237,8 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
 
     fun channels(group: String): List<Item> = when (group) {
         ALL -> live
-        FAVORITES -> live.filter { user.isFavorite(it.id) }
-        RECENT -> live.associateBy { user.key(it.id) }.let { m -> user.recent.mapNotNull(m::get) }
+        FAVORITES -> user.favoriteIds().let { mine -> if (mine.isEmpty()) emptyList() else live.filter { it.id in mine } }
+        RECENT -> "${user.source?.id}/".let { p -> user.recent.filter { it.startsWith(p) }.map { it.substring(p.length) } }.pick(live) { it.id }
         else -> live.filter { it.group == group }
     }
 
@@ -544,7 +560,8 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     fun step(step: Int) { neighbour(step)?.let { play(it) } }
 
     fun showSeries(s: Series) { lastOpened = s.id; openSeries = s }
-    fun seriesOf(item: Item) = library.series.firstOrNull { it.id == item.seriesId }
+    private val seriesById by derivedStateOf { library.series.associateBy { it.id } }
+    fun seriesOf(item: Item) = if (item.seriesId.isEmpty()) null else seriesById[item.seriesId]
 
     fun playNumber(n: Int): Boolean {
         val item = live.firstOrNull { it.number == n } ?: return false
@@ -552,8 +569,55 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         return true
     }
 
-    fun programme(item: Item) = guide.forItem(item).at(now)
-    fun nextProgramme(item: Item) = guide.forItem(item).after(now)
+    /** The programmes of channels that were asked for. Finding them by name takes a while on a TV. */
+    private val programmes by derivedStateOf { val g = guide; java.util.concurrent.ConcurrentHashMap<String, List<Programme>>() to g }
+    fun programmes(item: Item): List<Programme> { val (known, g) = programmes; return known.getOrPut("${item.epgId}\n${item.name}") { g.forItem(item) } }
+    fun programme(item: Item) = programmes(item).at(now)
+    fun nextProgramme(item: Item) = programmes(item).after(now)
+
+    // Searching
+
+    /** Names made ready for searching, for the lists that were searched last. */
+    private val names = object : LinkedHashMap<Any, Names<*>>(8, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<Any, Names<*>>) = size > 4 }
+    private class Same(val list: Any) { override fun hashCode() = System.identityHashCode(list); override fun equals(other: Any?) = other is Same && other.list === list }
+    private val naming = Mutex()
+
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T> namesOf(list: List<T>, name: (T) -> String): Names<T> = naming.withLock {
+        val job = currentCoroutineContext()[Job]
+        (names[Same(list)] ?: Names(list, { job?.ensureActive() }, name).also { names[Same(list)] = it }) as Names<T>
+    }
+
+    /** Gets the lists ready, so that the first letters are quick too. */
+    suspend fun prepareSearch() { val (l, f, s) = Triple(live, films, series); withContext(Dispatchers.Default) { namesOf(l) { it.name }; namesOf(f) { it.name }; namesOf(s) { it.name } } }
+
+    /** Looks in one list, away from the thread that draws the screen. */
+    suspend fun <T> find(list: List<T>, query: String, group: (T) -> String, name: (T) -> String): List<T> = withContext(Dispatchers.Default) {
+        val job = coroutineContext[Job]
+        namesOf(list, name).found(query, { job?.ensureActive() }, group)
+    }
+
+    class Results(val query: String, val live: List<Item>, val films: List<Item>, val series: List<Series>, val shows: List<Pair<Item, Programme>>, val done: Boolean)
+
+    /** Looks everywhere. Programmes take longest, so [onPart] gets the rest before them. */
+    suspend fun find(query: String, onPart: (Results) -> Unit) {
+        val (l, f, s) = Triple(live, films, series)
+        val time = now
+        val first = withContext(Dispatchers.Default) {
+            val job = coroutineContext[Job]
+            val check = { job?.ensureActive() ?: Unit }
+            Results(query, namesOf(l) { it.name }.find(query, 40, check), namesOf(f) { it.name }.find(query, 30, check), namesOf(s) { it.name }.find(query, 30, check), emptyList(), false)
+        }
+        onPart(first)
+        val shows = withContext(Dispatchers.Default) {
+            val job = coroutineContext[Job]
+            val hit = finder(query)
+            val out = ArrayList<Pair<Item, Programme>>()
+            for (c in l) { job?.ensureActive(); programmes(c).firstOrNull { it.end > time && hit(it.title) }?.let { out += c to it }; if (out.size == 20) break }
+            out
+        }
+        onPart(Results(query, first.live, first.films, first.series, shows, true))
+    }
 
     // Playlists
 
@@ -564,7 +628,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         guide = g ?: emptyMap()
         val old = System.currentTimeMillis() - library.updatedAt > 12 * Store.HOUR
         if (l == null || old || !library.isComplete) refresh(quiet = l != null)
-        else if (withContext(Dispatchers.IO) { store.guideAge(s.id) } > 6 * Store.HOUR) loading = scope.launch { refreshGuide(s) } // the app opens meanwhile
+        else if (withContext(Dispatchers.IO) { store.guideAge(s.id) } > 6 * Store.HOUR) loading = scope.launch { refreshGuide(s, slowly) } // the app opens meanwhile
     }
 
     fun refresh(quiet: Boolean = false) {
@@ -572,32 +636,33 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         loading?.cancel()
         loading = scope.launch {
             if (!quiet) busy = tr("Updating channels")
+            val work = if (quiet) slowly else Dispatchers.IO
             try {
-                val lib = withContext(Dispatchers.IO) { store.fetchLibrary(s) }
+                val lib = withContext(work) { store.fetchLibrary(s) }
                 // Films and series stay on screen while their new lists load.
                 library = if (s.type == SourceType.XTREAM) lib.copy(movies = library.movies, series = library.series) else lib
-                refreshVod(s)
-                refreshGuide(s)
+                refreshVod(s, work)
+                refreshGuide(s, work)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Throwable) { if (!quiet) notice = explain(e) }
             finally { busy = "" }
         }
     }
 
-    private suspend fun refreshVod(s: Source) {
+    private suspend fun refreshVod(s: Source, work: CoroutineDispatcher = Dispatchers.IO) {
         if (s.type != SourceType.XTREAM) return
         busy = tr("Loading movies and series")
         try {
             val lib = library
-            val full = withContext(Dispatchers.IO) { store.fetchVod(s, lib) }
+            val full = withContext(work) { store.fetchVod(s, lib) }
             if (user.source?.id == s.id) library = full
         } finally { busy = "" }
     }
 
-    private suspend fun refreshGuide(s: Source) {
+    private suspend fun refreshGuide(s: Source, work: CoroutineDispatcher = Dispatchers.IO) {
         busy = tr("Updating the TV guide")
         try {
-            val g = withContext(Dispatchers.IO) { store.fetchGuide(s, library) }
+            val g = withContext(work) { store.fetchGuide(s, library) }
             if (user.source?.id == s.id) guide = g
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Throwable) { if (guide.isEmpty()) notice = tr("Channels are ready, but not the TV guide.") + " " + explain(e) }

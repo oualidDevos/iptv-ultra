@@ -83,17 +83,16 @@ fun T(
 @Composable
 fun Press(
     onClick: () -> Unit, modifier: Modifier = Modifier, shape: Shape = Round, base: Color = Color.Transparent,
-    ink: Color = Ink, active: Boolean = false, label: String? = null, onLong: (() -> Unit)? = null, onFocus: () -> Unit = {},
+    ink: Color = Ink, active: Boolean = false, label: String? = null, onLong: (() -> Unit)? = null,
     pad: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
     align: Alignment = Alignment.CenterStart, content: @Composable () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    LaunchedEffect(focused) { if (focused) onFocus() }
     Box(
         modifier
             .semantics { role = Role.Button; selected = active; if (label != null) contentDescription = label }
-            .clip(shape).background(if (focused) Ink else base)
+            .background(if (focused) Ink else base, shape) // not clipped, which costs a layer for each button
             .combinedClickable(source, ripple(), onClick = onClick, onLongClick = onLong)
             .padding(pad),
         contentAlignment = align,

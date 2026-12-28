@@ -21,8 +21,8 @@ android {
         // Android 17 asks apps that target it for a permission to reach the home network, which casting,
         // adding a playlist from a phone and servers at home all need. Until then it comes with INTERNET.
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.15"
+        versionCode = 16
+        versionName = "0.16"
     }
     signingConfigs {
         if (signing.isNotEmpty()) create("release") {
@@ -33,7 +33,13 @@ android {
         }
     }
     buildTypes {
-        release { signingConfig = signingConfigs.findByName("release") }
+        release {
+            signingConfig = signingConfigs.findByName("release")
+            // Without this the app is three times as large and stutters on a TV. Names are kept, so that crash reports can be read.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "rules.pro")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

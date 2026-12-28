@@ -188,7 +188,10 @@ class CoreTest {
     }
 
     @Test fun findsNamesAndWhatToContinue() {
-        assertEquals(listOf("A Winter in Fès", "أفلام"), listOf("A Winter in Fès", "أفلام", "Low Tide").let { l -> l.found("FES winter") { it } + l.found("افلام") { it } })
+        assertEquals(listOf("A Winter in Fès", "أفلام"), listOf("A Winter in Fès", "أفلام", "Low Tide").let { l -> Names(l) { it }.run { find("FES winter") + find("افلام") } })
+        val names = Names(listOf("News One", "Sport", "Kids")) { it }
+        assertEquals(listOf("Sport", "News One"), names.found("sport") { if (it == "News One") "Sports" else "Other" }) // by name first, then by category
+        assertEquals(listOf("News One"), names.find("n", 1)); assertFailsWith<IllegalStateException> { names.find("x", check = { error("enough") }) }
         fun ep(n: Int) = Item("e$n", "E$n", "u", Kind.EPISODE, seriesId = "s1")
         val s = UserState(listOf(Source("s", "S", SourceType.TEST))).remember(Item("f", "F", "u", Kind.MOVIE), 50_000, 100_000, 1).remember(ep(2), 50_000, 100_000, 3).remember(ep(1), 50_000, 100_000, 2)
         assertEquals(listOf("f"), s.filmsToContinue().map { it.item.id })

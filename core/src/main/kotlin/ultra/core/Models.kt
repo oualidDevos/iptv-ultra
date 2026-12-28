@@ -1,18 +1,35 @@
 package ultra.core
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 @Serializable
 enum class Kind { LIVE, MOVIE, EPISODE }
 
 /** Anything that can be played. [id] stays the same when the playlist is refreshed, so favorites survive. */
+/** Lists repeat the same few words for thousands of titles. This keeps one copy of each, which saves memory. */
+internal object Shared : KSerializer<String> {
+    private val known = java.util.concurrent.ConcurrentHashMap<String, String>()
+    override val descriptor = PrimitiveSerialDescriptor("ultra.Shared", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: String) = encoder.encodeString(value)
+    override fun deserialize(decoder: Decoder): String {
+        val s = decoder.decodeString()
+        if (known.size > 5000) known.clear()
+        return known.putIfAbsent(s, s) ?: s
+    }
+}
+
 @Serializable
 data class Item(
     val id: String,
     val name: String,
     val url: String,
     val kind: Kind = Kind.LIVE,
-    val group: String = "",
+    @Serializable(Shared::class) val group: String = "",
     val logo: String = "",
     val number: Int = 0,
     val epgId: String = "",
@@ -25,7 +42,7 @@ data class Item(
     val added: Long = 0,
     val rating: Float = 0f,
     /** Such as "Action, Drama". Many providers leave it out of their lists. */
-    val genre: String = "",
+    @Serializable(Shared::class) val genre: String = "",
     /** For a channel, how many past days can be replayed. */
     val archiveDays: Int = 0,
 )
@@ -54,7 +71,7 @@ data class Details(
 data class Series(
     val id: String,
     val name: String,
-    val group: String = "",
+    @Serializable(Shared::class) val group: String = "",
     val poster: String = "",
     val plot: String = "",
     /** Empty for Xtream series until their details are fetched. */
@@ -62,7 +79,7 @@ data class Series(
     val remoteId: String = "",
     val added: Long = 0,
     val rating: Float = 0f,
-    val genre: String = "",
+    @Serializable(Shared::class) val genre: String = "",
 )
 
 @Serializable

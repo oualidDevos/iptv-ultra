@@ -92,8 +92,8 @@ fun FilmsScreen(m: Model) {
     if (m.library.movies.isEmpty()) return NoContent(m, true, m.library.moviesProblem)
     val groups = m.filmGroups
     val query = typed(m)
-    val inGroup = remember(all, group, if (group == FAVORITES) m.user.favorites else null) { when (group) { ALL -> all; FAVORITES -> all.filter { m.user.isFavorite(it.id) }; else -> all.filter { it.group == group } } }
-    val list = remember(inGroup, query) { inGroup.found(query, { if (group == ALL) it.group else "" }) { it.name } }
+    val inGroup = remember(all, group, if (group == FAVORITES) m.user.favorites else null) { when (group) { ALL -> all; FAVORITES -> m.user.favoriteIds().let { mine -> all.filter { it.id in mine } }; else -> all.filter { it.group == group } } }
+    val list = found(m, inGroup, query, group == ALL, { it.group }) { it.name }
     val picked = chosen(m.filmPicks, all) { it.id }
     Column(Modifier.fillMaxSize()) {
         GroupChips(m, listOf(ALL, FAVORITES) + groups, group, m.user.sortMovies, { by -> m.change { it.copy(sortMovies = by) } }) { group = it }
@@ -118,8 +118,8 @@ fun SeriesScreen(m: Model) {
     if (m.library.series.isEmpty()) return NoContent(m, false, m.library.seriesProblem)
     val groups = m.seriesGroups
     val query = typed(m)
-    val inGroup = remember(all, group, if (group == FAVORITES) m.user.favorites else null) { when (group) { ALL -> all; FAVORITES -> all.filter { m.user.isFavorite(it.id) }; else -> all.filter { it.group == group } } }
-    val list = remember(inGroup, query) { inGroup.found(query, { if (group == ALL) it.group else "" }) { it.name } }
+    val inGroup = remember(all, group, if (group == FAVORITES) m.user.favorites else null) { when (group) { ALL -> all; FAVORITES -> m.user.favoriteIds().let { mine -> all.filter { it.id in mine } }; else -> all.filter { it.group == group } } }
+    val list = found(m, inGroup, query, group == ALL, { it.group }) { it.name }
     val picked = chosen(m.seriesPicks, all) { it.id }
     Column(Modifier.fillMaxSize()) {
         GroupChips(m, listOf(ALL, FAVORITES) + groups, group, m.user.sortSeries, { by -> m.change { it.copy(sortSeries = by) } }) { group = it }
@@ -147,7 +147,7 @@ fun SearchScreen(m: Model) {
     var text by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
-    LaunchedEffect(text) { delay(200); query = text.trim() }
+    LaunchedEffect(text) { delay(250); query = text.trim() }
     val speak = remember { Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM) }
     val canSpeak = remember { speak.resolveActivity(context.packageManager) != null }
     val listen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -158,27 +158,42 @@ fun SearchScreen(m: Model) {
             Field(text, { text = it }, tr("Search channels, programmes, movies and series"), Modifier.weight(1f), ime = ImeAction.Search)
             if (canSpeak) IconPress(Icons.Mic, tr("Search by voice"), base = Raised, size = 50.dp) { runCatching { listen.launch(speak) } }
         }
-        if (query.length < 2) return
-        val hit = remember(query) { finder(query) }
-        val live = remember(query, m.live) { m.live.filter { hit(it.name) }.take(40) }
-        val shows = remember(query, m.guide, m.now) { m.live.asSequence().mapNotNull { c -> m.guide.forItem(c).firstOrNull { it.end > m.now && hit(it.title) }?.let { c to it } }.take(20).toList() }
-        val films = remember(query, m.films) { m.films.filter { hit(it.name) }.take(30) }
-        val series = remember(query, m.series) { m.series.filter { hit(it.name) }.take(30) }
-        if (live.isEmpty() && shows.isEmpty() && films.isEmpty() && series.isEmpty()) return Empty(tr("Nothing found"), tr("No channel, programme, movie or series matches %s.", query))
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (live.isNotEmpty()) { head(tr("Channels")); items(live) { c -> ChannelRow(m, c) { m.open(c, live); if (m.playback.item?.id == c.id) m.full = true } } }
-            if (shows.isNotEmpty()) {
-                head(tr("On TV"))
-                items(shows) { (c, p) ->
-                    Press({ m.play(c, m.live); if (m.playback.item?.id == c.id) m.full = true }, Modifier.fillMaxWidth()) {
-                        Column { T(p.title, bold = true, lines = 1); T(tr("%1\$s, %2\$s", c.name, if (p.start <= m.now) tr("on now") else clock(p.start)), size = 14.sp, dim = true, lines = 1) }
-                    }
+        SearchResults(m, query)
+    }
+}
+
+/** Apart from the field, so that a letter that is typed doesn't draw these again. The last results stay until the next are there. */
+@Composable
+private fun SearchResults(m: Model, query: String) {
+    var r by remember { mutableStateOf<Model.Results?>(null) }
+    LaunchedEffect(m.live, m.films, m.series) { m.prepareSearch() }
+    LaunchedEffect(query, m.live, m.films, m.series, m.guide) { if (query.length < 2) r = null else m.find(query) { r = it } }
+    val now = r ?: return
+    if (now.live.isEmpty() && now.shows.isEmpty() && now.films.isEmpty() && now.series.isEmpty()) {
+        if (now.done) Empty(tr("Nothing found"), tr("No channel, programme, movie or series matches %s.", now.query))
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        if (now.live.isNotEmpty()) { head(tr("Channels")); items(now.live) { c -> ChannelRow(m, c) { m.open(c, now.live) } } }
+        if (now.shows.isNotEmpty()) {
+            head(tr("On TV"))
+            items(now.shows) { (c, p) ->
+                Press({ m.watch(c, m.live) }, Modifier.fillMaxWidth()) {
+                    Column { T(p.title, bold = true, lines = 1); T(tr("%1\$s, %2\$s", c.name, if (p.start <= m.now) tr("on now") else clock(p.start)), size = 14.sp, dim = true, lines = 1) }
                 }
             }
-            if (films.isNotEmpty()) { head(tr("Movies")); item { LazyRow { items(films) { f -> Poster(f.name, f.logo, Modifier.width(120.dp)) { m.open(f, films) } } } } }
-            if (series.isNotEmpty()) { head(tr("Series")); item { LazyRow { items(series) { s -> Poster(s.name, s.poster, Modifier.width(120.dp)) { m.showSeries(s) } } } } }
         }
+        if (now.films.isNotEmpty()) { head(tr("Movies")); item { LazyRow { items(now.films) { f -> Poster(f.name, f.logo, Modifier.width(120.dp)) { m.open(f, now.films) } } } } }
+        if (now.series.isNotEmpty()) { head(tr("Series")); item { LazyRow { items(now.series) { s -> Poster(s.name, s.poster, Modifier.width(120.dp)) { m.showSeries(s) } } } } }
     }
+}
+
+/** What matches [query] in [list]. While that is being looked up, what was there before stays. */
+@Composable
+internal fun <T> found(m: Model, list: List<T>, query: String, groups: Boolean, group: (T) -> String, name: (T) -> String): List<T> {
+    var last by remember(list) { mutableStateOf(list) }
+    LaunchedEffect(list, query, groups) { last = if (query.isBlank()) list else m.find(list, query, { if (groups) group(it) else "" }, name) }
+    return if (query.isBlank()) list else last
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.head(text: String) = item { T(text, Modifier.padding(8.dp, 16.dp, 8.dp, 8.dp), 19.sp, bold = true) }

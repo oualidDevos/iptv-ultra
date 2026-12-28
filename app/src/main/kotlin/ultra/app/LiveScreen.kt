@@ -35,9 +35,13 @@ import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
 import ultra.core.*
 
+/** The channels of the chosen group, looked up again only when they can have changed. */
+@Composable
+private fun channels(m: Model) = remember(m.live, m.group, m.user.source?.id, if (m.group == FAVORITES) m.user.favorites else null, if (m.group == RECENT) m.user.recent else null) { m.channels(m.group) }
+
 @Composable
 fun LiveScreen(m: Model, wide: Boolean) {
-    val list = m.channels(m.group)
+    val list = channels(m)
     val query = typed(m)
     if (wide) Row(Modifier.fillMaxSize()) {
         GroupList(m, query, Modifier.width(176.dp).fillMaxHeight())
@@ -148,7 +152,7 @@ private fun FilterField(m: Model, group: String, label: String) {
 @Composable
 fun ChannelPanel(m: Model, onClose: () -> Unit) {
     var groups by remember { mutableStateOf(false) }
-    val list = m.channels(m.group)
+    val list = channels(m)
     val focus = remember { FocusRequester() }
     BackHandler { if (groups) groups = false else onClose() }
     if (LocalTv.current) LaunchedEffect(groups, m.group) { if (groups || list.isEmpty()) { delay(80); runCatching { focus.requestFocus() } } }
@@ -217,7 +221,7 @@ private fun SortButton(sort: Sort, onSort: (Sort) -> Unit, live: Boolean) {
 
 @Composable
 private fun ChannelList(m: Model, all: List<Item>, query: String, modifier: Modifier, onPick: (Item) -> Unit = { m.open(it, all) }) {
-    val list = remember(all, query) { all.found(query, { if (m.group == ALL) it.group else "" }) { it.name } }
+    val list = found(m, all, query, m.group == ALL, { it.group }) { it.name }
     if (list.isEmpty() && all.isNotEmpty()) return NothingFound(query, modifier)
     if (list.isEmpty()) {
         when (m.group) {
@@ -229,7 +233,7 @@ private fun ChannelList(m: Model, all: List<Item>, query: String, modifier: Modi
     }
     val state = remember(m.group, query) { androidx.compose.foundation.lazy.LazyListState((list.indexOfFirst { it.id == m.playback.item?.id } - 2).coerceAtLeast(0)) }
     val first = remember { FocusRequester() }
-    val target = m.playback.item?.id?.takeIf { id -> list.any { it.id == id } } ?: list.first().id
+    val target = remember(list, m.playback.item?.id) { m.playback.item?.id?.takeIf { id -> list.any { it.id == id } } ?: list.first().id }
     if (LocalTv.current) LaunchedEffect(Unit) { delay(120); if (!m.typingFilter && !m.filterOpened) runCatching { first.requestFocus() } }
     LazyColumn(modifier.focusRestorer(), state, contentPadding = PaddingValues(8.dp, 8.dp, 8.dp, 24.dp)) {
         items(list, key = { it.id }) { c -> ChannelRow(m, c, if (c.id == target) Modifier.focusRequester(first) else Modifier) { onPick(c) } }
@@ -265,9 +269,9 @@ private val PerMinute = 4.dp
 @Composable
 fun GuideScreen(m: Model, wide: Boolean) {
     val start = remember(m.now / (30 * MINUTE)) { m.now / (30 * MINUTE) * (30 * MINUTE) - 30 * MINUTE }
-    val all = m.channels(m.group)
+    val all = channels(m)
     val query = typed(m)
-    val list = remember(all, query) { all.found(query, { if (m.group == ALL) it.group else "" }) { it.name } }
+    val list = found(m, all, query, m.group == ALL, { it.group }) { it.name }
     val scroll = rememberScrollState()
     var detail by remember { mutableStateOf<Pair<Item, Programme>?>(null) }
     val name = if (wide) 176.dp else 92.dp
@@ -288,6 +292,9 @@ fun GuideScreen(m: Model, wide: Boolean) {
             T(clock(m.now), Modifier.width(name).padding(start = 14.dp), bold = true)
             Row(Modifier.horizontalScroll(scroll)) { repeat(SPAN / 30) { i -> T(clock(start + i * 30 * MINUTE), Modifier.width(PerMinute * 30), 14.sp, color = Mute) } }
         }
+        // A whole day in each row is far too much to draw at once: about a screen on both sides of what is seen.
+        val perMinute = with(LocalDensity.current) { PerMinute.toPx() }
+        val near by remember(perMinute) { derivedStateOf { val at = (scroll.value / perMinute).toInt() / 120 * 120; at - 240..at + 600 } }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             items(list, key = { it.id }) { c ->
                 Row(Modifier.fillMaxWidth().height(62.dp).padding(vertical = 2.dp)) {
@@ -298,7 +305,7 @@ fun GuideScreen(m: Model, wide: Boolean) {
                         Modifier.weight(1f).horizontalScroll(scroll).drawWithContent {
                             drawContent(); drawRect(OnAir, Offset(nowX, 0f), Size(2.dp.toPx(), size.height))
                         },
-                    ) { Slots(m, c, start, if (c.id == list.first().id) first else null) { detail = c to it } }
+                    ) { Slots(m, c, start, near, if (c.id == list.first().id) first else null) { detail = c to it } }
                 }
             }
         }
@@ -358,13 +365,13 @@ private fun RemindButton(m: Model, c: Item, p: Programme, onDone: () -> Unit) {
 }
 
 @Composable
-private fun Slots(m: Model, c: Item, start: Long, first: FocusRequester?, onPick: (Programme) -> Unit) {
+private fun Slots(m: Model, c: Item, start: Long, near: IntRange, first: FocusRequester?, onPick: (Programme) -> Unit) {
     val end = start + SPAN * MINUTE
     // Gaps between programmes become empty slots, so that every row keeps the same time scale.
     val slots = remember(m.guide, c.id, start) {
         val out = ArrayList<Pair<Programme?, Int>>()
         var at = start
-        for (p in m.guide.forItem(c)) {
+        for (p in m.programmes(c)) {
             if (p.end <= at || p.start >= end) continue
             val a = maxOf(p.start, at)
             val gap = ((a - at) / MINUTE).toInt()
@@ -378,7 +385,12 @@ private fun Slots(m: Model, c: Item, start: Long, first: FocusRequester?, onPick
         out
     }
     val current = slots.indexOfFirst { (p, _) -> p != null && m.now in p.start until p.end }
+    var at = 0
+    var skipped = 0
     slots.forEachIndexed { i, (p, minutes) ->
+        val from = at
+        at += minutes
+        if (at <= near.first || from >= near.last) { skipped += minutes; if (i == slots.lastIndex || at <= near.first && at + slots[i + 1].second > near.first) { Spacer(Modifier.width(PerMinute * skipped)); skipped = 0 }; return@forEachIndexed }
         val w = Modifier.width(PerMinute * minutes).fillMaxHeight().padding(end = 3.dp)
         if (p == null) Box(w) else Press(
             { onPick(p) }, if (i == current && first != null) w.focusRequester(first) else w, base = if (i == current) Raised else Panel,

@@ -39,8 +39,8 @@ fun HomeScreen(m: Model, wide: Boolean) {
         val favorites = m.user.favorites
         val going = remember(m.user.positions, m.user.source?.id, m.unlocked) { (m.user.filmsToContinue() + m.user.episodesToContinue()).filter { m.allowed(it.item) }.sortedByDescending { it.seen } }
         val channels = remember(m.live, favorites, m.user.recent) { (m.channels(FAVORITES) + m.channels(RECENT)).distinctBy { it.id }.take(20).let { mine -> if (mine.size >= 8) mine else (mine + m.live.take(20)).distinctBy { it.id }.take(12) } }
-        val likedFilms = remember(films, favorites) { films.filter { m.user.isFavorite(it.id) } }
-        val likedSeries = remember(series, favorites) { series.filter { m.user.isFavorite(it.id) } }
+        val likedFilms = remember(films, favorites) { m.user.favoriteIds().let { mine -> if (mine.isEmpty()) emptyList() else films.filter { it.id in mine } } }
+        val likedSeries = remember(series, favorites) { m.user.favoriteIds().let { mine -> if (mine.isEmpty()) emptyList() else series.filter { it.id in mine } } }
         val filmPicks = chosen(m.filmPicks, films) { it.id }
         val seriesPicks = chosen(m.seriesPicks, series) { it.id }
 
