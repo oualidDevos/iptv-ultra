@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import ultra.core.Reminder
 
 private val icons = mapOf(
@@ -56,8 +57,25 @@ fun Root(m: Model, pip: (() -> Unit)?) = CompositionLocalProvider(LocalLayoutDir
     }
     if (m.pinAsk != null) PinDialog(tr("Enter your PIN"), tr("This is locked."), { m.pinAsk = null }, m::answerPin)
     if (!m.full) Notice(m, Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 24.dp else 84.dp))
+    m.copyTo?.let { CopyDialog(m, it) }
     m.due?.let { if (!m.pip) DueDialog(m, it) }
 } }
+
+@Composable
+private fun CopyDialog(m: Model, to: String) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    Dialog({ if (!busy) m.copyTo = null }) {
+        Column(Modifier.widthIn(max = 460.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
+            T(tr("Copy everything to the TV?"), size = 22.sp, bold = true)
+            T(tr("Your playlists with their logins, favorites, what you are watching and your settings go to the TV at %s. Only do this if you just scanned the code on your own TV.", to.substringBefore(':')), color = Mute)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action(if (busy) tr("Copying") else tr("Copy"), main = true, enabled = !busy) { busy = true; scope.launch { m.sendCopy(to); m.copyTo = null } }
+                Action(tr("Cancel"), enabled = !busy) { m.copyTo = null }
+            }
+        }
+    }
+}
 
 /** Shown instead of a notification while the app is on screen, which on a TV is the only way to be seen. */
 @Composable

@@ -32,7 +32,7 @@ class Reply(private val out: OutputStream) {
 }
 
 /** A very small web server for the home network. It runs only while something needs it. */
-class LocalServer(port: Int = 0, private val handle: (Request, Reply) -> Unit) {
+class LocalServer(port: Int = 0, private val maxBody: Int = 64 * 1024, private val handle: (Request, Reply) -> Unit) {
     private val socket = try { ServerSocket(port) } catch (e: IOException) { ServerSocket(0) }
     private val workers = Executors.newCachedThreadPool()
     val port get() = socket.localPort
@@ -60,7 +60,7 @@ class LocalServer(port: Int = 0, private val handle: (Request, Reply) -> Unit) {
             .associate { it.substringBefore(':').trim().lowercase() to it.substringAfter(':').trim() }
         val length = headers["content-length"]?.toIntOrNull() ?: 0
         val reply = Reply(out)
-        if (length > MAX_BODY) return reply.send(413, ByteArray(0), emptyMap())
+        if (length > maxBody) return reply.send(413, ByteArray(0), emptyMap())
         val body = ByteArray(length)
         var got = 0
         while (got < length) { val n = input.read(body, got, length - got); if (n < 0) return; got += n }
@@ -81,7 +81,7 @@ class LocalServer(port: Int = 0, private val handle: (Request, Reply) -> Unit) {
         return b.toString()
     }
 
-    private companion object { const val MAX_BODY = 64 * 1024; const val MAX_LINE = 16 * 1024 }
+    private companion object { const val MAX_LINE = 16 * 1024 }
 }
 
 /** This device's address on the home network, or null when it is on none. */

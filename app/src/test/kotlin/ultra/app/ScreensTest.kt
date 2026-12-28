@@ -1,5 +1,6 @@
 package ultra.app
 
+import kotlinx.coroutines.launch
 import android.graphics.Bitmap
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -215,6 +216,53 @@ class ScreensTest {
         rule.onNode(hasSetTextAction()).performTextReplacement("s"); rule.mainClock.advanceTimeBy(500)
         rule.onNode(hasSetTextAction()).assertIsFocused(); shot("tv-filter")
         rule.runOnIdle { m.go(Tab.SERIES) }; shot("tv-series-list")
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun changesChannelOverThePicture() {
+        val m = start(false)
+        rule.runOnIdle { m.watch(live[0], live) }; shot("phone-live-full")
+        rule.onNodeWithText("Channels").performClick(); shot("phone-channels")
+        rule.onNodeWithText("Sport Un").performClick(); rule.runOnIdle { assertEquals("c1", m.playback.item?.id); assertTrue(m.full) }
+        rule.onNodeWithText("All").performClick(); rule.onNodeWithText("Family").performClick(); rule.onNodeWithText("Canal Cuisine").assertExists()
+        rule.runOnIdle { m.lastChannel(); assertEquals("c0", m.playback.item?.id); m.lastChannel(); assertEquals("c1", m.playback.item?.id); m.full = false }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvChannelsOverThePicture() {
+        val m = start(true)
+        rule.runOnIdle { m.watch(live[1], live) }; shot("tv-live-full"); rule.mainClock.advanceTimeBy(300)
+        fun press(k: Key) { rule.onAllNodes(isFocused()).onFirst().performKeyInput { pressKey(k) }; repeat(4) { rule.mainClock.advanceTimeBy(200); rule.waitForIdle() } }
+        press(Key.DirectionRight); press(Key.DirectionRight); press(Key.Enter); shot("tv-channels") // a click would leave the remote's focus behind
+        rule.onNode(isFocused()).assert(hasText("Sport Un"))
+        press(Key.DirectionDown); press(Key.Enter); rule.runOnIdle { assertEquals("c2", m.playback.item?.id) }
+        press(Key.DirectionLeft); rule.onNode(isFocused()).assert(hasText("All")); shot("tv-channel-groups")
+        press(Key.DirectionRight); press(Key.DirectionRight); rule.onNodeWithText("Atlas News").assertDoesNotExist()
+        press(Key.DirectionRight); rule.runOnIdle { assertEquals("c1", m.playback.item?.id); m.full = false }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun watchedAndCopy() {
+        val m = start(false)
+        rule.runOnIdle { m.showSeries(series[0]) }
+        rule.onAllNodesWithContentDescription("Mark as watched").onFirst().performClick(); shot("phone-watched")
+        rule.onNodeWithText("Continue season 1, episode 2").assertExists()
+        rule.onNodeWithText("Mark the season as watched").performClick(); rule.runOnIdle { assertTrue(m.user.isFinished("e3")) }
+        rule.runOnIdle { m.go(Tab.FILMS); m.openFilm = films[0] }; rule.onNodeWithText("Mark as watched").performClick(); shot("phone-film-watched")
+        rule.runOnIdle { m.openFilm = null }; rule.onNodeWithText("Watched").assertExists()
+        // A copy goes to a page like the one a TV shows, and is taken back in there.
+        var got = ""
+        val tv = PhoneEntry({ got = it; null }) { null }
+        val link = tv.above(Request("GET", "", "", mapOf("host" to "192.168.1.5:8899"), "")).substringAfter("href=\"").substringBefore('"')
+        val open = android.content.Intent.parseUri(link, android.content.Intent.URI_INTENT_SCHEME)
+        assertEquals("192.168.1.5:8899${tv.path}", open.data?.getQueryParameter("to")); assertEquals("iptvultra://copy", "${open.data?.scheme}://${open.data?.host}")
+        assertNotNull(RuntimeEnvironment.getApplication().packageManager.resolveActivity(open.addCategory(android.content.Intent.CATEGORY_BROWSABLE), 0))
+        rule.runOnIdle { m.offerCopy("8.8.8.8:80/abcde"); assertNull(m.copyTo); m.offerCopy("192.168.1.5:8899/abcde"); assertNotNull(m.copyTo) }; shot("phone-copy")
+        rule.onNodeWithText("Cancel").performClick()
+        rule.runOnIdle { m.copyTo = "localhost:${tv.port}${tv.path}" }; rule.onNodeWithText("Copy").performClick()
+        wait { m.copyTo == null }; assertEquals("Copied. Look at the TV.", m.notice); tv.stop()
+        rule.runOnIdle { m.change { UserState() } }
+        rule.runOnIdle { (RuntimeEnvironment.getApplication() as UltraApp).scope.launch { assertNull(m.takeBackup(got)) } }
+        wait { m.user.sources.isNotEmpty() }
+        rule.runOnIdle { assertTrue(m.user.isFavorite("c2") && m.user.isFinished("m0")); m.go(Tab.SETTINGS) }
+        rule.onNodeWithText("Save a backup").performScrollTo(); shot("phone-backup")
     }
 
     @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvWelcome() { start(true, empty = true); shot("tv-welcome") }

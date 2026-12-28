@@ -67,7 +67,7 @@ fun AddSource(m: Model) {
         }
     }
 
-    val address = phonePage { PhoneEntry { s -> runBlocking(Dispatchers.Main) { m.addSource(s) }.also { if (it == null) m.addingSource = false } } }
+    val address = phonePage { PhoneEntry({ text -> runBlocking(Dispatchers.Main) { m.takeBackup(text) } }) { s -> runBlocking(Dispatchers.Main) { m.addSource(s) }.also { if (it == null) m.addingSource = false } } }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         ColourBars(Modifier.fillMaxWidth(), if (welcome && address == null) 88.dp else 10.dp)
@@ -103,7 +103,7 @@ fun AddSource(m: Model) {
                 else Action(tr("Cancel")) { m.addingSource = false }
             }
         }
-        address?.let { PhonePanel(it) }
+        address?.let { PhonePanel(it, tr("Is Iptv Ultra on your phone too? The same code copies everything from it.")) }
         }
     }
 }
@@ -168,7 +168,7 @@ private fun SubtitleSetup(m: Model) {
 }
 
 @Composable
-private fun PhonePanel(address: String) = Column(Modifier.width(300.dp).padding(top = 28.dp, end = 28.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
+private fun PhonePanel(address: String, more: String = "") = Column(Modifier.width(300.dp).padding(top = 28.dp, end = 28.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
     T(tr("Easier with your phone"), size = 20.sp, bold = true)
     val code = remember(address) { qr(address) }
     Canvas(Modifier.size(170.dp).background(Color.White).padding(12.dp)) {
@@ -178,6 +178,7 @@ private fun PhonePanel(address: String) = Column(Modifier.width(300.dp).padding(
     }
     T(tr("Point its camera at the code, or open this address in its browser. The phone has to be on the same Wi-Fi."), size = 15.sp, color = Mute)
     LeftToRight { T(address, size = 15.sp, bold = true) }
+    if (more.isNotEmpty()) T(more, size = 15.sp)
 }
 
 @Composable
@@ -188,6 +189,8 @@ fun SettingsScreen(m: Model) {
     var account by remember { mutableStateOf<Account?>(null) }
     LaunchedEffect(m.user.source?.id) { account = null; account = runCatching { m.account() }.getOrNull() }
     var removing by remember { mutableStateOf<Source?>(null) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { f -> if (f != null) m.saveBackup(f) }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { f -> if (f != null) m.openBackup(f) }
     /** With a PIN set, changing the locks needs it. */
     fun guarded(then: () -> Unit) { if (m.user.hasPin && !m.unlocked) m.pinAsk = then else then() }
 
@@ -237,6 +240,17 @@ fun SettingsScreen(m: Model) {
                 T(tr("Locked groups stay hidden until the PIN is entered. Pick them under Choose groups."), color = Mute)
             }
 
+            T(tr("Copy and backup"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            if (LocalTv.current) {
+                T(tr("Bring your playlists, favorites and settings over from the app on your phone."), color = Mute)
+                Action(tr("Copy from your phone")) { guarded { m.addingSource = true } }
+            } else T(tr("To copy everything to a TV: open Add a playlist there, scan its code with this phone's camera, and press Copy everything."), color = Mute)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (m.user.sources.isNotEmpty()) Action(tr("Save a backup")) { guarded { try { save.launch("iptv-ultra-backup.json") } catch (e: android.content.ActivityNotFoundException) { m.notice = tr("This device has no file picker.") } } }
+                Action(tr("Open a backup")) { guarded { try { open.launch(arrayOf("*/*")) } catch (e: android.content.ActivityNotFoundException) { m.notice = tr("This device has no file picker.") } } }
+            }
+            T(tr("A backup file holds your logins, so keep it private. Downloads and reminders are not in it."), size = 14.sp, color = Mute)
+
             T(tr("Downloads"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             Action(tr("Movies and episodes on this device"), Icons.Download) { m.openDownloads = true }
 
@@ -250,7 +264,7 @@ fun SettingsScreen(m: Model) {
             T(tr("Playback"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             Switch(tr("Start with the last channel"), tr("Plays it as soon as the app opens"), m.user.startWithLastChannel) { on -> m.change { it.copy(startWithLastChannel = on) } }
             if (!LocalTv.current) Switch(tr("Keep playing in the background"), tr("Sound goes on when the screen is off"), m.user.keepPlayingInBackground) { on -> m.change { it.copy(keepPlayingInBackground = on) } }
-            T(tr("Iptv Ultra %s. A player only: it comes with no channels.", "0.8"), Modifier.padding(top = 18.dp), 14.sp, color = Mute)
+            T(tr("Iptv Ultra %s. A player only: it comes with no channels.", VERSION), Modifier.padding(top = 18.dp), 14.sp, color = Mute)
         }
     }
     if (language) ChoiceDialog(tr("Language"), listOf(Choice(tr("Same as this device"), m.user.language.isEmpty()) { m.setLanguage("") }) + Words.names.map { (code, name) -> Choice(name, m.user.language == code) { m.setLanguage(code) } }) { language = false }

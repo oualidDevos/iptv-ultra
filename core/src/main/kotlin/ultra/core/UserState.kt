@@ -19,6 +19,8 @@ data class UserState(
     val favorites: Set<String> = emptySet(),
     val recent: List<String> = emptyList(),
     val positions: Map<String, Position> = emptyMap(),
+    /** Films and episodes that were watched to the end, or marked so. */
+    val finished: Set<String> = emptySet(),
     val lockedGroups: Set<String> = emptySet(),
     val pinHash: String = "",
     val pinSalt: String = "",
@@ -63,9 +65,27 @@ data class UserState(
     fun remember(item: Item, at: Long, length: Long, now: Long): UserState {
         val k = key(item.id)
         if (length <= 0) return this
-        if (at < 15_000 && at < length / 10 || at > length * 95 / 100) return copy(positions = positions - k)
+        if (at < 15_000 && at < length / 10 || at > length * 95 / 100) return copy(positions = positions - k, finished = if (at > length * 95 / 100 && item.kind != Kind.LIVE) (finished + k).capped() else finished)
         val all = positions + (k to Position(item, at, length, now))
-        return copy(positions = if (all.size <= 200) all else all.entries.sortedByDescending { it.value.seen }.take(200).associate { it.key to it.value })
+        return copy(positions = if (all.size <= 200) all else all.entries.sortedByDescending { it.value.seen }.take(200).associate { it.key to it.value }, finished = finished - k)
+    }
+
+    fun isFinished(id: String) = key(id) in finished
+    /** Marks by hand. Either way it no longer waits to be continued. */
+    fun finish(ids: List<String>, on: Boolean): UserState {
+        val keys = ids.map(::key).toSet()
+        return copy(finished = if (on) (finished + keys).capped() else finished - keys, positions = positions - keys)
+    }
+    private fun Set<String>.capped() = if (size <= 5000) this else drop(size - 5000).toSet()
+
+    /** The episode to go on with: the one played last, or the first unwatched one after it. */
+    fun nextEpisode(all: List<Episode>): Episode? {
+        val order = recent.withIndex().associate { it.value to it.index }
+        val last = all.filter { key(it.item.id) in order }.minByOrNull { order.getValue(key(it.item.id)) }
+            ?: all.filter { position(it.item.id) != null }.maxByOrNull { position(it.item.id)!!.seen }
+            ?: all.lastOrNull { isFinished(it.item.id) } ?: return all.firstOrNull()
+        if (!isFinished(last.item.id)) return last
+        return all.drop(all.indexOf(last) + 1).firstOrNull { !isFinished(it.item.id) } ?: all.firstOrNull { !isFinished(it.item.id) } ?: all.first()
     }
 
     fun position(id: String) = positions[key(id)]
@@ -88,6 +108,7 @@ data class UserState(
             subtitleDelays = subtitleDelays.filterKeys { !it.startsWith(p) },
             recent = recent.filterNot { it.startsWith(p) },
             positions = positions.filterKeys { !it.startsWith(p) },
+            finished = finished.filterNot { it.startsWith(p) }.toSet(),
             lockedGroups = lockedGroups.filterNot { it.startsWith(p) }.toSet(),
             hiddenGroups = hiddenGroups.filterNot { it.startsWith(p) }.toSet(),
         )

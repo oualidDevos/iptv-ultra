@@ -67,10 +67,12 @@ fun FilmPage(m: Model, film: Item) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Action(if (at != null) tr("Continue from %s", duration(at.at)) else tr("Play"), Icons.Play, Modifier.focusRequester(play), main = true) { m.watch(film) }
                     if (at != null) Action(tr("Start over")) { m.watch(film, startOver = true) }
+                    m.user.isFinished(film.id).let { on -> Action(if (on) tr("Mark as not watched") else tr("Mark as watched"), Icons.Eye) { m.change { it.finish(listOf(film.id), !on) } } }
                     if (m.downloads.canSave(film)) m.download(film).let { d ->
                         Action(if (d == null) tr("Download") else d.words(), if (d?.status == DownloadStatus.DONE) Icons.Check else Icons.Download) { if (d == null) m.save(film) else m.openDownloads = true }
                     }
                 }
+                if (m.user.isFinished(film.id)) T(tr("Watched"), color = Mute)
                 if (at != null) Progress(at.at.toFloat() / at.length)
             }
         }
@@ -100,9 +102,8 @@ fun SeriesPage(m: Model, s: Series) {
     }
     val episodes = loaded?.second.orEmpty()
     val seasons = remember(episodes) { episodes.map { it.season }.distinct() }
-    // The episode to go on with: the one watched last, or the first.
-    val seen = remember(episodes, m.user.positions) { episodes.mapNotNull { e -> m.user.position(e.item.id)?.let { e to it.seen } }.maxByOrNull { it.second }?.first }
-    val next = seen ?: episodes.firstOrNull()
+    val next = remember(episodes, m.user) { m.user.nextEpisode(episodes) }
+    val begun = remember(episodes, m.user) { episodes.any { m.user.position(it.item.id) != null || m.user.isFinished(it.item.id) } }
     var picked by remember(s.id) { mutableStateOf<Int?>(null) }
     val season = picked ?: next?.season ?: 1
     val all = remember(episodes) { episodes.map { it.item } }
@@ -113,7 +114,7 @@ fun SeriesPage(m: Model, s: Series) {
         item { Head(s.name, s.group, s.poster, loaded?.first, tr("Back to all series"), m.user.isFavorite(s.id), { m.change { it.toggleFavorite(s.id) } }) { m.openSeries = null } }
         if (next != null) item {
             Action(
-                tr(if (seen != null) "Continue season %1\$s, episode %2\$s" else "Play season %1\$s, episode %2\$s", next.season, next.number), Icons.Play,
+                tr(if (begun) "Continue season %1\$s, episode %2\$s" else "Play season %1\$s, episode %2\$s", next.season, next.number), Icons.Play,
                 Modifier.padding(vertical = 8.dp).focusRequester(play), main = true,
             ) { m.watch(next.item, all) }
         }
@@ -130,20 +131,27 @@ fun SeriesPage(m: Model, s: Series) {
             if (problem.isBlank()) T(tr("Loading episodes"), color = Mute, modifier = Modifier.padding(vertical = 8.dp))
             else Empty(tr("No episodes"), problem) { Action(tr("Try again"), Icons.Refresh) { tries++ } }
         }
-        items(episodes.filter { it.season == season }, key = { it.item.id }) { e ->
+        val shown = episodes.filter { it.season == season }
+        if (shown.isNotEmpty()) item {
+            val on = shown.all { m.user.isFinished(it.item.id) }
+            Action(if (on) tr("Mark the season as not watched") else tr("Mark the season as watched"), Icons.Eye) { m.change { u -> u.finish(shown.map { it.item.id }, !on) } }
+        }
+        items(shown, key = { it.item.id }) { e ->
+            val done = m.user.isFinished(e.item.id)
             Row(verticalAlignment = Alignment.CenterVertically) {
             Press({ m.watch(e.item, all) }, Modifier.weight(1f), base = Panel, pad = PaddingValues(12.dp, 12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     T("${e.number}", Modifier.widthIn(min = 28.dp), 20.sp, bold = true)
                     Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
                         T(e.item.name, bold = true, lines = 2)
-                        if (e.length.isNotBlank()) T(e.length, size = 14.sp, dim = true)
+                        listOfNotNull(e.length.ifBlank { null }, if (done) tr("Watched") else null).let { if (it.isNotEmpty()) T(it.joinToString("   "), size = 14.sp, dim = true) }
                         if (e.about.isNotBlank()) T(e.about, size = 15.sp, dim = true, lines = 3)
                         m.user.position(e.item.id)?.let { Progress(it.at.toFloat() / it.length) }
                     }
                     Glyph(Icons.Play, 18.dp)
                 }
             }
+            IconPress(Icons.Eye, if (done) tr("Mark as not watched") else tr("Mark as watched"), base = if (done) Raised else Color.Transparent, size = 52.dp) { m.change { it.finish(listOf(e.item.id), !done) } }
             if (m.downloads.canSave(e.item)) m.download(e.item).let { d ->
                 if (d?.status == DownloadStatus.RUNNING) Press({ m.openDownloads = true }, Modifier.size(52.dp), pad = PaddingValues(0.dp), align = Alignment.Center, label = d.words()) { T("${d.percent}%", size = 14.sp, bold = true) }
                 else IconPress(if (d?.status == DownloadStatus.DONE) Icons.Check else Icons.Download, d?.words() ?: tr("Download"), size = 52.dp) {

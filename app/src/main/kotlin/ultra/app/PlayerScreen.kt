@@ -63,6 +63,8 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
     val context = LocalContext.current
     var about by remember { mutableStateOf<Pair<String, String>?>(null) }
     val scope = rememberCoroutineScope()
+    /** Whether the list of channels lies over the picture. */
+    var channels by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
     val screen = remember { FocusRequester() }
     val playButton = remember { FocusRequester() }
@@ -76,7 +78,7 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
     LaunchedEffect(controls, touched, p.status, choosing, about, menu) {
         if (controls && p.status == Status.PLAYING && choosing == null && about == null && menu.isEmpty()) { delay(5000); controls = false }
     }
-    LaunchedEffect(controls) { delay(50); runCatching { (if (controls) playButton else screen).requestFocus() } }
+    LaunchedEffect(controls, channels) { if (channels) return@LaunchedEffect; delay(50); runCatching { (if (controls) playButton else screen).requestFocus() } }
     LaunchedEffect(typed) { if (typed.isNotEmpty()) { delay(1500); typed.toIntOrNull()?.let { if (!m.playNumber(it)) m.notice = tr("There is no channel %s.", it) }; typed = "" } }
     LaunchedEffect(p.status) { if (p.status == Status.ERROR) controls = true }
 
@@ -96,7 +98,10 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
             live && e.key == Key.ChannelUp -> { m.zap(1); controls = true }
             live && e.key == Key.ChannelDown -> { m.zap(-1); controls = true }
             live && digit >= 0 -> { typed = (typed + digit).takeLast(5); controls = false }
+            live && e.key == Key.LastChannel -> { m.lastChannel(); controls = true }
             controls -> return false
+            live && e.key == Key.DirectionLeft -> channels = true
+            live && e.key == Key.DirectionRight -> { m.lastChannel(); controls = true }
             live && e.key == Key.DirectionUp -> { m.zap(1); controls = true }
             live && e.key == Key.DirectionDown -> { m.zap(-1); controls = true }
             !live && e.key == Key.DirectionLeft -> { p.seekBy(-10_000); controls = true }
@@ -152,10 +157,18 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
                     .safeDrawingPadding().padding(24.dp, 48.dp, 24.dp, 18.dp),
                 Arrangement.spacedBy(12.dp),
             ) {
+                if (live && !isTv) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Action(tr("Channels"), Icons.Channels) { controls = false; channels = true }
+                    Action(tr("Last channel"), Icons.Swap) { m.lastChannel(); touched++ }
+                }
                 if (live) NowNext(m, item) else SeekBar(p) { touched++ }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // A phone has the main buttons in the middle of the picture, within reach of both thumbs.
                     if (isTv || p.status == Status.ERROR) MainButtons(m, live, 54.dp, playButton) { touched++ }
+                    if (live && isTv) {
+                        IconPress(Icons.Channels, tr("Channels"), size = 54.dp) { controls = false; channels = true }
+                        IconPress(Icons.Swap, tr("Last channel"), size = 54.dp) { m.lastChannel(); touched++ }
+                    }
                     Spacer(Modifier.weight(1f))
                     p.tracksVersion // read, so that these appear once the tracks are known
                     if (!p.remote && p.choices(C.TRACK_TYPE_AUDIO).size > 1) IconPress(Icons.Audio, tr("Sound track"), size = 54.dp) { choosing = C.TRACK_TYPE_AUDIO }
@@ -176,6 +189,8 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
             T(m.notice, Modifier.align(Alignment.Center).background(Ground, Round).padding(18.dp, 10.dp))
         }
     }
+
+    if (channels && live) ChannelPanel(m) { channels = false }
 
     about?.let { (title, text) ->
         Dialog({ about = null }) {

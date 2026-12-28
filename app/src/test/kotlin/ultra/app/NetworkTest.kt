@@ -32,6 +32,19 @@ class NetworkTest {
         assertFails { get(base + entry.path) }
     }
 
+    @Test fun takesACopyFromAnotherDevice() {
+        var got = ""
+        val entry = PhoneEntry({ got = it; if (it == "bad") "Not a backup" else null }) { null }
+        val at = "http://localhost:${entry.port}${entry.path}"
+        val long = "x".repeat(200_000)
+        assertEquals(200, get("$at/copy", post = long).first); assertEquals(long, got)
+        assertEquals(400 to "Not a backup", get("$at/copy", post = "bad").let { it.first to it.second })
+        assertEquals(404, get("http://localhost:${entry.port}/wrong/copy", post = "x").first)
+        assertFalse("intent://" in get(at).second)
+        assertContains(entry.above(Request("GET", "", "", mapOf("host" to "192.168.1.5:8899"), "")), "intent://copy?to=192.168.1.5:8899${entry.path}#Intent;scheme=iptvultra;")
+        entry.stop()
+    }
+
     @Test fun takesTheSubtitleKeyFromAPhone() {
         var got = ""
         val page = PhoneKey { k, u, p -> got = "$k,$u,$p"; if (k == "bad") "No" else null }

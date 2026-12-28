@@ -30,12 +30,13 @@ import kotlinx.coroutines.delay
 import ultra.core.*
 
 @Composable
-private fun Poster(name: String, art: String, modifier: Modifier = Modifier, part: Float? = null, favorite: Boolean = false, onLong: (() -> Unit)? = null, under: String = "", onClick: () -> Unit) =
+private fun Poster(name: String, art: String, modifier: Modifier = Modifier, part: Float? = null, favorite: Boolean = false, onLong: (() -> Unit)? = null, under: String = "", finished: Boolean = false, onClick: () -> Unit) =
     Press(onClick, modifier, onLong = onLong, pad = PaddingValues(5.dp), label = name) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
                 Logo(name, art, Modifier.fillMaxWidth().aspectRatio(2f / 3f), 18.sp, poster = true)
                 if (favorite) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).background(Dark, Round).padding(5.dp)) { Glyph(Icons.StarOn, 16.dp, Ink) }
+                if (finished) Row(Modifier.align(Alignment.TopStart).padding(6.dp).background(Dark, Round).padding(7.dp, 4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) { Glyph(Icons.Check, 14.dp, Ink); T(tr("Watched"), size = 13.sp, color = Ink) }
             }
             if (part != null) Progress(part)
             T(name, size = 15.sp, lines = if (under.isEmpty()) 2 else 1, modifier = if (under.isEmpty()) Modifier.heightIn(min = 38.dp) else Modifier)
@@ -86,7 +87,7 @@ fun FilmsScreen(m: Model) {
             if (group == ALL && query.isEmpty() && going.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Continue(tr("All movies")) { items(going) { p -> Poster(p.item.name, p.item.logo, Modifier.width(120.dp), p.at.toFloat() / p.length) { m.watch(p.item) } } }
             }
-            items(list, key = { it.id }) { f -> Poster(f.name, f.logo, returning(m, f.id), m.user.position(f.id)?.let { it.at.toFloat() / it.length }, m.user.isFavorite(f.id), { m.change { it.toggleFavorite(f.id) } }) { m.open(f, inGroup) } }
+            items(list, key = { it.id }) { f -> Poster(f.name, f.logo, returning(m, f.id), m.user.position(f.id)?.let { it.at.toFloat() / it.length }, m.user.isFavorite(f.id), { m.change { it.toggleFavorite(f.id) } }, finished = m.user.isFinished(f.id)) { m.open(f, inGroup) } }
         }
     }
 }

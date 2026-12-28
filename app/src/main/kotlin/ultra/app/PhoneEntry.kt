@@ -3,15 +3,16 @@ package ultra.app
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import ultra.core.Source
+import ultra.core.isHomeAddress
 import ultra.core.SourceType
 
 /**
  * Shows a web page on the home network where something can be typed on a phone, for a TV that only has a remote.
  * The address ends in a random code, so that only someone who sees the TV can use it.
  */
-abstract class PhonePage {
+abstract class PhonePage(maxBody: Int = 64 * 1024) {
     private val code = List(5) { "abcdefghjkmnpqrstuvwxyz23456789".random(random) }.joinToString("")
-    private val server = LocalServer(8899, ::answer)
+    private val server = LocalServer(8899, maxBody, ::answer)
     val port get() = server.port
     val path get() = "/$code"
 
@@ -19,17 +20,24 @@ abstract class PhonePage {
 
     private fun answer(r: Request, reply: Reply) {
         val html = when {
+            r.path == "$path/copy" && r.method == "POST" -> {
+                val problem = receive(r.body)
+                return reply.send(if (problem == null) 200 else 400, problem.orEmpty().toByteArray(), mapOf("Content-Type" to "text/plain; charset=utf-8"))
+            }
             r.path != path -> return reply.send(404, ByteArray(0), emptyMap())
             r.method == "POST" -> {
                 val f = parseForm(r.body)
                 val problem = submit(f)
-                if (problem == null) page("<h1>${esc(done)}</h1><p>${esc(tr("You can close this page."))}</p>") else form(f, problem)
+                if (problem == null) page("<h1>${esc(done)}</h1><p>${esc(tr("You can close this page."))}</p>") else form(f, problem, r)
             }
-            else -> form(emptyMap(), "")
+            else -> form(emptyMap(), "", r)
         }
         reply.send(200, html.toByteArray(), mapOf("Content-Type" to "text/html; charset=utf-8", "Cache-Control" to "no-store"))
     }
 
+    /** Takes a whole backup from the app on another device. Says what went wrong, or null. */
+    protected open fun receive(body: String): String? = tr("This page can't take a copy.")
+    internal open fun above(r: Request) = ""
     /** Says what went wrong, or null. */
     protected abstract fun submit(f: Map<String, String>): String?
     protected abstract fun fields(f: Map<String, String>): String
@@ -41,8 +49,8 @@ abstract class PhonePage {
     protected fun field(f: Map<String, String>, name: String, label: String) =
         """<label>${esc(label)}<input name="$name" type="text" value="${esc(f[name].orEmpty())}" dir="ltr" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false"></label>"""
 
-    private fun form(f: Map<String, String>, problem: String) = page(
-        """<h1>${esc(title)}</h1>
+    private fun form(f: Map<String, String>, problem: String, r: Request) = page(
+        """${above(r)}<h1>${esc(title)}</h1>
 ${if (problem.isBlank()) "" else """<p class="problem" role="alert">${esc(problem)}</p>"""}
 <form method="post" onsubmit="var b=document.getElementById('go');b.disabled=true;b.textContent=b.dataset.wait">
 ${fields(f)}
@@ -57,14 +65,25 @@ h1{font-size:28px;margin:0 0 18px}label{display:block;color:#a9aba8;font-size:15
 input:not([type=radio]){box-sizing:border-box;width:100%;margin-top:6px;padding:14px;font-size:17px;color:#f4f4f0;background:#232527;border:2px solid #323538;border-radius:6px}
 input:focus-visible,button:focus-visible{outline:2px solid #f4f4f0}.kinds{display:flex;gap:18px}.kind{color:#f4f4f0;font-size:17px;padding:8px 0}
 .problem{color:#e3c62b}a{color:#f4f4f0}p{color:#a9aba8}button{width:100%;padding:15px;font-size:17px;font-weight:700;border:0;border-radius:6px;background:#f4f4f0;color:#111213;margin-top:10px}button:disabled{opacity:.5}
+.copy{display:block;text-align:center;padding:15px;font-weight:700;border-radius:6px;background:#f4f4f0;color:#111213;text-decoration:none}hr{border:0;border-top:2px solid #323538;margin:30px 0}
 form:has([value=m3u]:checked) .xtream,form:has([value=xtream]:checked) .m3u{display:none}
 </style></head><body><div class="bars"></div><main>$body</main></body></html>"""
 
     private companion object { val random = java.security.SecureRandom().let { s -> kotlin.random.Random(s.nextLong()) } }
 }
 
-/** Takes a playlist. [add] says what went wrong, or null. */
-class PhoneEntry(private val add: (Source) -> String?) : PhonePage() {
+/** Takes a playlist, or everything from the app on the phone. [add] and [copy] say what went wrong, or null. */
+class PhoneEntry(private val copy: (String) -> String? = { null }, private val add: (Source) -> String?) : PhonePage(MAX_BACKUP) {
+    override fun receive(body: String) = copy(body)
+
+    /** Opens the app on the phone, which asks first and then sends everything to [receive]. */
+    override fun above(r: Request): String {
+        val to = r.headers["host"].orEmpty() + path
+        if (!isHomeAddress(to)) return ""
+        return """<h1>${esc(tr("Copy from this phone"))}</h1><p>${esc(tr("If Iptv Ultra is on this phone, send its playlists, favorites and settings to the TV."))}</p>
+<a class="copy" href="intent://copy?to=$to#Intent;scheme=iptvultra;package=io.github.oualiddevos.iptvultra;end">${esc(tr("Copy everything"))}</a><hr>"""
+    }
+
     override val title get() = tr("Add a playlist")
     override val done get() = tr("Playlist added")
     override val button get() = tr("Add playlist")
@@ -90,6 +109,7 @@ ${field(f, "name", tr("Name (optional)"))}"""
     }
 }
 
+const val MAX_BACKUP = 12_000_000
 const val SUBTITLE_KEY_PAGE = "https://www.opensubtitles.com/en/consumers"
 
 /** Takes the key for searching subtitles, with a login that is optional. */

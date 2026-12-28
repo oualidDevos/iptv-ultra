@@ -195,6 +195,37 @@ class CoreTest {
         assertEquals(listOf("e2"), s.episodesToContinue().map { it.item.id })
     }
 
+    @Test fun marksWatchedAndFindsTheNextEpisode() {
+        val all = List(4) { Episode(1, it + 1, Item("e$it", "E$it", "u", Kind.EPISODE)) }
+        var s = UserState(listOf(Source("s", "S", SourceType.TEST)))
+        assertEquals("e0", s.nextEpisode(all)?.item?.id)
+        s = s.remember(all[0].item, 50, 100, 1).watched("e1").remember(all[1].item, 97, 100, 2)
+        assertTrue(s.isFinished("e1")); assertEquals("e2", s.nextEpisode(all)?.item?.id)
+        s = s.watched("e0"); assertEquals("e0", s.nextEpisode(all)?.item?.id)
+        s = s.finish(all.map { it.item.id }, true); assertNull(s.position("e0")); assertEquals("e0", s.nextEpisode(all)?.item?.id)
+        s = s.finish(listOf("e3"), false); assertEquals("e3", s.nextEpisode(all)?.item?.id)
+        s = s.remember(all[2].item, 50, 100, 3); assertFalse(s.isFinished("e2")) // started again
+    }
+
+    @Test fun addsABackupToWhatIsThere() {
+        val phone = UserState(listOf(Source("a", "A", SourceType.XTREAM, "http://h", "u", "p"), Source("f", "F", SourceType.M3U_FILE), Source("g", "G", SourceType.M3U_FILE)), "f", language = "fr", subtitleKey = "k")
+            .copy(currentSource = "a").toggleFavorite("c1").finish(listOf("m1"), true).withPin("1234", "x").let { it.copy(lockedGroups = setOf("a/Kids"), currentSource = "f") }
+        val b = Backup.read(Backup(phone, mapOf("f" to "é")).write())!!
+        assertEquals("é", b.files["f"]); assertNull(Backup.read("{}")); assertNull(Backup.read("#EXTM3U"))
+        val empty = UserState().plus(b) { "new" }
+        assertEquals(listOf("a", "f"), empty.state.sources.map { it.id }); assertEquals("fr", empty.state.language); assertEquals("f", empty.state.source?.id)
+        val tv = UserState(listOf(Source("t", "Mine", SourceType.XTREAM, "http://h", "u", "p"), Source("f", "Other", SourceType.M3U_URL, "http://o"))).toggleFavorite("c2")
+        val m = tv.plus(b) { "new" }
+        assertEquals(listOf("t", "f", "new"), m.state.sources.map { it.id }); assertEquals(mapOf("f" to "new"), m.added)
+        assertEquals(setOf("t/c1", "t/c2"), m.state.favorites); assertEquals(setOf("t/m1"), m.state.finished); assertEquals(setOf("t/Kids"), m.state.lockedGroups)
+        assertTrue(m.state.checkPin("1234")); assertEquals("", m.state.language); assertEquals("k", m.state.subtitleKey)
+    }
+
+    @Test fun sendsCopiesOnlyToTheHomeNetwork() {
+        listOf("192.168.1.5:8899/abcd2", "10.0.0.2:41000/abcde", "172.20.1.1:80/zzzzz").forEach { assertTrue(isHomeAddress(it), it) }
+        listOf("8.8.8.8:8899/abcde", "172.32.0.1:80/abcde", "192.168.1.5:8899/", "evil.example:80/abcde", "192.168.1.5:80@evil.example/abcde", "192.168.1.5.evil.example:80/abcde").forEach { assertFalse(isHomeAddress(it), it) }
+    }
+
     @Test fun remembersPlaybackAndPin() {
         val film = Item("f", "F", "u", Kind.MOVIE)
         var s = UserState(sources = listOf(Source("s", "S", SourceType.TEST)))

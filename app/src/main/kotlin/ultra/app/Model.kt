@@ -161,6 +161,52 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         }
     }
 
+    // Moving to another device
+
+    /** The TV that asked for a copy, until the person answers. */
+    var copyTo by mutableStateOf<String?>(null)
+
+    /** Opened by the link on the page that a TV shows. */
+    fun offerCopy(to: String) {
+        scope.launch {
+            while (!ready) delay(50)
+            if (!isHomeAddress(to)) notice = tr("That address is not a TV on your Wi-Fi.")
+            else if (user.sources.isEmpty()) notice = tr("There is no playlist on this phone to copy yet.")
+            else if (user.hasPin && !unlocked) pinAsk = { copyTo = to }
+            else copyTo = to
+        }
+    }
+
+    /** Runs something that can fail and says how it went. */
+    private suspend fun <T> trying(done: String, what: suspend () -> T) {
+        try { withContext(Dispatchers.IO) { what() }; notice = done }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { notice = explain(e) }
+    }
+
+    suspend fun sendCopy(to: String) = trying(tr("Copied. Look at the TV.")) { store.send(to, store.backup(user).write()) }
+    fun saveBackup(uri: Uri) { scope.launch { trying(tr("Backup saved.")) { store.writeTo(uri, store.backup(user).write()) } } }
+    fun openBackup(uri: Uri) {
+        scope.launch {
+            val text = try { withContext(Dispatchers.IO) { store.readFrom(uri) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { notice = explain(e); return@launch }
+            takeBackup(text)?.let { notice = it }
+        }
+    }
+
+    /** Adds what a backup holds to what is here. Returns what went wrong, or null. */
+    suspend fun takeBackup(text: String): String? {
+        val b = withContext(Dispatchers.Default) { Backup.read(text) }?.takeIf { it.state.sources.isNotEmpty() } ?: return tr("That is not a backup of Iptv Ultra.")
+        val before = user.source?.id
+        val merged = user.plus(b) { UUID.randomUUID().toString().take(8) }
+        if (merged.state.sources.isEmpty()) return tr("Its playlist was a file that is too large to copy. Add that file here instead.")
+        withContext(Dispatchers.IO) { merged.added.forEach { (old, new) -> b.files[old]?.let { store.keepFile(new, it) } } }
+        change { merged.state }
+        Words.use(user.language)
+        if (user.source?.id != before) { playback.stop(); loading?.cancel(); reset(); loading = scope.launch { loadSource() } }
+        addingSource = false
+        notice = tr("Your playlists, favorites and settings were added.")
+        return null
+    }
+
     // Subtitle files
 
     private suspend fun loadSubtitles() {
@@ -267,6 +313,12 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         if (list.isEmpty()) return
         val i = list.indexOfFirst { it.id == playback.item?.id }
         play(list[(i + step).mod(list.size)])
+    }
+
+    /** Back to the channel watched before this one, and again to come back. */
+    fun lastChannel() {
+        val last = channels(RECENT).firstOrNull { it.id != playback.item?.id }
+        if (last == null) notice = tr("You haven't watched another channel yet.") else play(last)
     }
 
     /** Previous and next film or episode. Unlike channels, these stop at the ends of the list. */

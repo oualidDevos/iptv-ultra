@@ -21,7 +21,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import ultra.core.*
 
-const val USER_AGENT = "IptvUltra/0.7 (Android) ExoPlayer"
+const val VERSION = "0.9"
+const val USER_AGENT = "IptvUltra/$VERSION (Android) ExoPlayer"
 
 class HttpException(val code: Int) : IOException("HTTP $code")
 
@@ -69,7 +70,7 @@ class Store(private val context: Context) {
     }
 
     private fun openSubtitles(u: UserState, signedIn: Boolean): OpenSubtitles {
-        fun client(s: Session?) = OpenSubtitles(u.subtitleKey, "IptvUltra v0.8", s, ask)
+        fun client(s: Session?) = OpenSubtitles(u.subtitleKey, "IptvUltra v$VERSION", s, ask)
         if (!signedIn || u.subtitleUser.isBlank()) return client(null)
         val who = "${u.subtitleKey}/${u.subtitleUser}/${u.subtitlePassword}"
         val s = session?.takeIf { it.first == who }?.second ?: client(null).login(u.subtitleUser, u.subtitlePassword).also { session = who to it }
@@ -93,13 +94,36 @@ class Store(private val context: Context) {
     private fun InputStream.readNBytesCompat(max: Int): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         val part = ByteArray(8192)
-        while (true) { val n = read(part); if (n < 0) break; out.write(part, 0, n); if (out.size() > max) throw IOException(tr("That file is too large for subtitles.")) }
+        while (true) { val n = read(part); if (n < 0) break; out.write(part, 0, n); if (out.size() > max) throw IOException(tr("That file is too large.")) }
         return out.toByteArray()
     }
 
     fun importFile(id: String, uri: Uri) {
         val input = context.contentResolver.openInputStream(uri) ?: throw IOException(tr("The file could not be opened."))
         input.use { i -> File(dir, "$id.m3u").outputStream().use { i.copyTo(it) } }
+    }
+
+    /** Everything to keep or to send to another device. File playlists that would make it too large are left out. */
+    fun backup(u: UserState): Backup {
+        var room = MAX_BACKUP / 2L
+        val files = u.sources.filter { it.type == SourceType.M3U_FILE }.map { it to File(dir, "${it.id}.m3u") }.filter { (_, f) -> f.isFile && f.length() < room.also { _ -> room -= f.length() } }
+        return Backup(u, files.associate { (s, f) -> s.id to f.readText(Charsets.ISO_8859_1) })
+    }
+    fun keepFile(id: String, text: String) = File(dir, "$id.m3u").writeText(text, Charsets.ISO_8859_1)
+
+    fun writeTo(uri: Uri, text: String) { (context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException(tr("The file could not be opened."))).use { it.write(text.toByteArray()) } }
+    fun readFrom(uri: Uri): String {
+        val bytes = (context.contentResolver.openInputStream(uri) ?: throw IOException(tr("The file could not be opened."))).use { it.readNBytesCompat(MAX_BACKUP) }
+        return bytes.decodeToString()
+    }
+
+    /** Sends a backup to the app on a TV, at an address that TV showed. */
+    fun send(to: String, text: String) {
+        http.newCall(Request.Builder().url("http://$to/copy").post(text.toRequestBody("application/json".toMediaType())).build()).execute().use { r ->
+            if (r.code == 400) throw IOException(r.body.string())
+            if (r.code == 404) throw IOException(tr("The TV shows another code now. Scan it again."))
+            if (!r.isSuccessful) throw HttpException(r.code)
+        }
     }
 
     /** For an Xtream account this is the channels only; [fetchVod] adds the rest, which can take long. */

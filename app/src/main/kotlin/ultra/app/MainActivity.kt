@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         if (!tv) model.playback.startCasting()
-        if (savedInstanceState == null) openReminder(intent)
+        if (savedInstanceState == null) openFrom(intent)
         setContent {
             CompositionLocalProvider(LocalTv provides tv) { Root(model, if (canPip) ::startPip else null) }
             val full = model.full && model.playback.item != null
@@ -51,8 +51,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); openReminder(intent) }
-    private fun openReminder(i: Intent?) { i?.getStringExtra(EXTRA_REMINDER)?.let(model::watchReminder) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); openFrom(intent) }
+    private fun openFrom(i: Intent?) {
+        i?.getStringExtra(EXTRA_REMINDER)?.let(model::watchReminder)
+        i?.data?.takeIf { it.scheme == "iptvultra" && it.host == "copy" }?.getQueryParameter("to")?.let(model::offerCopy)
+    }
 
     private fun fullScreen(on: Boolean) {
         if (!tv) requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

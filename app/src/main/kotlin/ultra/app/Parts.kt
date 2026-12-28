@@ -260,5 +260,8 @@ object Icons {
     val Close = line("M6 6l12 12 M18 6L6 18")
     val Refresh = line("M20 12a8 8 0 1 1-2.3-5.6 M20 3v5h-5")
     val Full = line("M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5")
+    val Channels = line("M4 6h16 M4 12h16 M4 18h10")
+    val Swap = line("M7 4L3 8l4 4 M3 8h14 M17 12l4 4-4 4 M21 16H7")
+    val Eye = line("M2 12c2.5-4.5 6-6.5 10-6.5s7.500 2 10 6.500c-2.500 4.500-6 6.500-10 6.500s-7.500-2-10-6.500z M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z")
     val Check = line("M5 12.5l4.5 4.5L19 7.5")
 }

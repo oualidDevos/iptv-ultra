@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +24,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
@@ -141,6 +144,39 @@ private fun FilterField(m: Model, group: String, label: String) {
     }
 }
 
+/** The channels over the picture, to change without leaving it. Left goes to the categories, right closes. */
+@Composable
+fun ChannelPanel(m: Model, onClose: () -> Unit) {
+    var groups by remember { mutableStateOf(false) }
+    val list = m.channels(m.group)
+    val focus = remember { FocusRequester() }
+    BackHandler { if (groups) groups = false else onClose() }
+    if (LocalTv.current) LaunchedEffect(groups, m.group) { if (groups || list.isEmpty()) { delay(80); runCatching { focus.requestFocus() } } }
+    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onClose() } }) {
+        Column(
+            Modifier.widthIn(max = 360.dp).fillMaxWidth().fillMaxHeight().background(Ground.copy(alpha = 0.94f)).pointerInput(Unit) { detectTapGestures { } }.safeDrawingPadding()
+                .onPreviewKeyEvent { e ->
+                    val left = e.key == Key.DirectionLeft
+                    if (!left && e.key != Key.DirectionRight) false
+                    else { if (e.type == KeyEventType.KeyDown) { if (left) groups = true else if (groups) groups = false else onClose() }; true }
+                },
+        ) {
+            Press({ groups = !groups }, Modifier.fillMaxWidth().padding(8.dp, 8.dp, 8.dp, 0.dp).heightIn(min = 48.dp).then(if (!groups) Modifier.focusRequester(focus) else Modifier), base = Raised) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!groups) Glyph(Icons.Back, 18.dp)
+                    T(if (groups) tr("Categories") else if (built(m.group)) tr(m.group) else m.group, bold = true, lines = 1)
+                }
+            }
+            if (groups) {
+                val all = listOf(ALL, FAVORITES, RECENT) + m.groups
+                LazyColumn(Modifier.weight(1f), remember { androidx.compose.foundation.lazy.LazyListState((all.indexOf(m.group) - 2).coerceAtLeast(0)) }, contentPadding = PaddingValues(8.dp)) {
+                    items(all) { g -> GroupItem(m, g, g == m.group, Modifier.fillMaxWidth().then(if (g == m.group) Modifier.focusRequester(focus) else Modifier)) { m.group = g; groups = false } }
+                }
+            } else ChannelList(m, list, "", Modifier.weight(1f)) { c -> if (c.id == m.playback.item?.id) onClose() else m.play(c, list) }
+        }
+    }
+}
+
 @Composable
 fun NothingFound(query: String, modifier: Modifier = Modifier) =
     Empty(tr("Nothing found"), tr("Nothing here matches %s.", query), modifier)
@@ -180,7 +216,7 @@ private fun SortButton(sort: Sort, onSort: (Sort) -> Unit, live: Boolean) {
 }
 
 @Composable
-private fun ChannelList(m: Model, all: List<Item>, query: String, modifier: Modifier) {
+private fun ChannelList(m: Model, all: List<Item>, query: String, modifier: Modifier, onPick: (Item) -> Unit = { m.open(it, all) }) {
     val list = remember(all, query) { all.found(query, { if (m.group == ALL) it.group else "" }) { it.name } }
     if (list.isEmpty() && all.isNotEmpty()) return NothingFound(query, modifier)
     if (list.isEmpty()) {
@@ -196,7 +232,7 @@ private fun ChannelList(m: Model, all: List<Item>, query: String, modifier: Modi
     val target = m.playback.item?.id?.takeIf { id -> list.any { it.id == id } } ?: list.first().id
     if (LocalTv.current) LaunchedEffect(Unit) { delay(120); if (!m.typingFilter && !m.filterOpened) runCatching { first.requestFocus() } }
     LazyColumn(modifier.focusRestorer(), state, contentPadding = PaddingValues(8.dp, 8.dp, 8.dp, 24.dp)) {
-        items(list, key = { it.id }) { c -> ChannelRow(m, c, if (c.id == target) Modifier.focusRequester(first) else Modifier) { m.open(c, all) } }
+        items(list, key = { it.id }) { c -> ChannelRow(m, c, if (c.id == target) Modifier.focusRequester(first) else Modifier) { onPick(c) } }
     }
 }
 
