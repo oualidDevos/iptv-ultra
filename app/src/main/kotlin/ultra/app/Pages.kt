@@ -57,6 +57,8 @@ fun FilmPage(m: Model, film: Item) {
         try { details = m.details(film) } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = explain(e) }
         loading = false
     }
+    var alike by remember(film.id) { mutableStateOf(emptyList<Item>()) }
+    LaunchedEffect(film.id, loading) { if (!loading) alike = m.like(film, details?.genre.orEmpty()) }
     val play = remember { FocusRequester() }
     if (LocalTv.current) LaunchedEffect(film.id) { runCatching { play.requestFocus() } }
     val at = m.user.position(film.id)
@@ -85,6 +87,7 @@ fun FilmPage(m: Model, film: Item) {
                 else -> T(tr("Your provider has no description for this movie."), color = Mute)
             }
         }
+        if (alike.isNotEmpty()) item { Shelf(tr("More like this")) { items(alike) { f -> Poster(f.name, f.logo, Modifier.width(120.dp)) { m.open(f, alike) } } } }
     }
 }
 
@@ -100,6 +103,8 @@ fun SeriesPage(m: Model, s: Series) {
             if (loaded?.second.isNullOrEmpty()) problem = tr("The provider lists no episodes for this series.")
         } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = explain(e) }
     }
+    var alike by remember(s.id) { mutableStateOf(emptyList<Series>()) }
+    LaunchedEffect(s.id, loaded) { alike = m.like(s, loaded?.first?.genre.orEmpty()) }
     val episodes = loaded?.second.orEmpty()
     val seasons = remember(episodes) { episodes.map { it.season }.distinct() }
     val next = remember(episodes, m.user) { m.user.nextEpisode(episodes) }
@@ -160,6 +165,7 @@ fun SeriesPage(m: Model, s: Series) {
             }
             }
         }
+        if (alike.isNotEmpty() && episodes.isNotEmpty()) item { Shelf(tr("More like this")) { items(alike) { o -> Poster(o.name, o.poster, Modifier.width(120.dp)) { m.showSeries(o) } } } }
     }
 }
 

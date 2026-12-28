@@ -29,6 +29,14 @@ const val RECENT = "Recent"
 /** The settings that decide which titles are listed, apart from the ones that change all the time while watching. */
 private data class Rules(val source: String?, val locked: Set<String>, val hidden: Set<String>, val sorts: List<Sort>)
 
+/** The things with these ids, in the order of the ids. */
+fun <T> List<String>.pick(from: List<T>, id: (T) -> String): List<T> {
+    if (isEmpty()) return emptyList()
+    val wanted = toSet()
+    val found = from.filter { id(it) in wanted }.associateBy(id)
+    return mapNotNull(found::get)
+}
+
 /** Everything the screens show. It belongs to the app, so it survives rotation. */
 class Model(private val store: Store, val playback: Playback, val downloads: Downloads, private val alarms: Reminders, private val scope: CoroutineScope) {
     var user by mutableStateOf(UserState()); private set
@@ -76,6 +84,9 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     /** When the sleep timer stops playback, or null. */
     var sleepAt by mutableStateOf<Long?>(null); private set
     private var sleep: Job? = null
+    /** Suggestions. Kept above [init], which starts filling them. */
+    var filmPicks by mutableStateOf(Picks()); private set
+    var seriesPicks by mutableStateOf(Picks()); private set
     private val saving = Mutex()
     private var loading: Job? = null
 
@@ -112,8 +123,27 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
             ready = true
             if (user.startWithLastChannel && playback.item == null) channels(RECENT).firstOrNull()?.let { play(it, live) }
         }
+        scope.launch { suggest() }
         scope.launch { while (true) { delay(20_000); now = System.currentTimeMillis() } }
     }
+
+    // Suggestions
+
+    private data class Tastes(val films: List<Item>, val series: List<Series>, val watched: List<String>, val liked: List<String>, val on: Boolean)
+
+    private suspend fun suggest() = snapshotFlow { user.let { u -> Tastes(films, series, u.watchedTitles(), u.favorites.filter { it.startsWith("${u.source?.id}/") }.map { it.substringAfter('/') }, u.suggestions) } }.collectLatest { t ->
+        if (!t.on || t.watched.isEmpty() && t.liked.isEmpty()) { filmPicks = Picks(); seriesPicks = Picks(); return@collectLatest }
+        delay(300)
+        val day = now / 86_400_000L
+        val (f, s) = withContext(Dispatchers.Default) {
+            Taste(t.films.map { it.title() }).picks(t.watched, t.liked, emptySet(), day) to Taste(t.series.map { it.title() }).picks(t.watched, t.liked, emptySet(), day)
+        }
+        filmPicks = f; seriesPicks = s
+    }
+
+    /** For "More like this". Only from what is listed, so nothing hidden or locked. */
+    suspend fun like(film: Item, genre: String): List<Item> { val l = films; return withContext(Dispatchers.Default) { Taste(l.map { it.title() }).like(film.id, genre).pick(l) { it.id } } }
+    suspend fun like(s: Series, genre: String): List<Series> { val l = series; return withContext(Dispatchers.Default) { Taste(l.map { it.title() }).like(s.id, genre).pick(l) { it.id } } }
 
     fun go(t: Tab) { filter = null; settingUpSubtitles = false; openDownloads = false; openArchive = null; openFilm = null; openSeries = null; tab = t }
 

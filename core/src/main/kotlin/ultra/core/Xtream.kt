@@ -68,7 +68,7 @@ class Xtream(server: String, private val user: String, private val pass: String,
             Item(
                 "xm|$id", o.str("name"), "$base/movie/$path/$id.${o.str("container_extension").ifBlank { "mp4" }}",
                 Kind.MOVIE, groups[o.str("category_id")].orEmpty(), o.str("stream_icon"),
-                added = o.str("added").toLongOrNull() ?: 0, rating = o.str("rating").toFloatOrNull() ?: 0f,
+                added = o.str("added").toLongOrNull() ?: 0, rating = o.str("rating").toFloatOrNull() ?: 0f, genre = o.str("genre").take(80),
             )
         }.distinctBy { it.id }
     }
@@ -78,7 +78,7 @@ class Xtream(server: String, private val user: String, private val pass: String,
         return items("get_series", groups.keys) { o ->
             val id = o.str("series_id").ifBlank { return@items null }
             Series("xs|$id", o.str("name"), groups[o.str("category_id")].orEmpty(), o.str("cover"), o.str("plot").take(400), remoteId = id,
-                added = o.str("last_modified").toLongOrNull() ?: 0, rating = o.str("rating").toFloatOrNull() ?: 0f)
+                added = o.str("last_modified").toLongOrNull() ?: 0, rating = o.str("rating").toFloatOrNull() ?: 0f, genre = o.str("genre").take(80))
         }.distinctBy { it.id }
     }
 

@@ -24,6 +24,8 @@ data class Item(
     /** When the provider added it, in seconds. */
     val added: Long = 0,
     val rating: Float = 0f,
+    /** Such as "Action, Drama". Many providers leave it out of their lists. */
+    val genre: String = "",
     /** For a channel, how many past days can be replayed. */
     val archiveDays: Int = 0,
 )
@@ -55,6 +57,7 @@ data class Series(
     val remoteId: String = "",
     val added: Long = 0,
     val rating: Float = 0f,
+    val genre: String = "",
 )
 
 @Serializable
@@ -73,7 +76,7 @@ data class Library(
     val isComplete get() = format == FORMAT && moviesProblem.isEmpty() && seriesProblem.isEmpty()
     val isEmpty get() = live.isEmpty() && movies.isEmpty() && series.isEmpty()
 
-    companion object { const val FORMAT = 2 }
+    companion object { const val FORMAT = 3 }
 }
 
 @Serializable

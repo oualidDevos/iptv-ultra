@@ -100,8 +100,8 @@ private fun Screen(m: Model, wide: Boolean, kept: SaveableStateHolder) {
     val archive = m.openArchive
     if (m.openDownloads) DownloadsPage(m)
     else if (archive != null) ArchivePage(m, archive)
-    else if (film != null) FilmPage(m, film)
-    else if (series != null) SeriesPage(m, series)
+    else if (film != null) key(film.id) { FilmPage(m, film) }
+    else if (series != null) key(series.id) { SeriesPage(m, series) }
     else kept.SaveableStateProvider("${m.user.source?.id}/${m.tab}") { TabScreen(m, wide) }
 }
 

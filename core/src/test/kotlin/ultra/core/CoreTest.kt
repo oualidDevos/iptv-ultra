@@ -207,6 +207,34 @@ class CoreTest {
         s = s.remember(all[2].item, 50, 100, 3); assertFalse(s.isFinished("e2")) // started again
     }
 
+    @Test fun suggestsFromWhatWasWatched() {
+        fun t(id: String, name: String, group: String, genre: String = "", rating: Float = 6f) = Title(id, name, group, genre, rating)
+        val all = List(20) { t("a$it", "FR - Action film ${'A' + it}", "FR | ACTION") } + List(20) { t("c$it", "FR - Comedie ${'A' + it}", "FR | COMEDIE") } + List(60) { t("x$it", "TR - Dizi ${'A' + it % 26} ${it / 26}", "TR | AKSIYON") } +
+            listOf(t("m1", "FR - Matrix (1999)", "FR | ACTION"), t("m2", "FR - Matrix Reloaded (2003)", "FR | 2003"), t("m1b", "FR - Matrix (1999) [4K]", "FR | 4K"), t("top", "FR - Le meilleur", "FR | ACTION", rating = 9f))
+        val p = Taste(all).picks(listOf("m1"), emptyList(), emptySet(), 1)
+        val (why, like) = p.because.single()
+        assertEquals("m1", why); assertEquals("m2", like[0]); assertEquals("top", like[1])
+        assertTrue("m1b" !in like + p.forYou && "m1" !in like + p.forYou); assertTrue((like + p.forYou).none { it.startsWith("x") || it.startsWith("c") })
+        // Genres work across categories, and nothing is made up when there is nothing to go by.
+        val flat = List(30) { t("g$it", "Film ${'A' + it % 26}${it / 26}", "Movies", if (it % 3 == 0) "Horror, Drama" else "Comedy") }
+        val l = Taste(flat).like("g0"); assertEquals(9, l.size); assertTrue(l.all { it.drop(1).toInt() % 3 == 0 })
+        assertEquals(Picks(), Taste(flat.map { it.copy(genre = "") }).picks(listOf("g0"), emptyList(), emptySet(), 1))
+        assertEquals(l, Taste(flat).like("g0", "Comedy")) // the list already says what it is
+        // Large playlists have to stay quick, also on a slow TV box.
+        val big = List(60_000) { t("b$it", "FR - Titre numero $it (20${10 + it % 15})", "FR | Groupe ${it % 200}", "Genre ${it % 17}, Genre ${it % 11}") }
+        val began = System.nanoTime(); assertTrue(Taste(big).picks(List(12) { "b${it * 37}" }, emptyList(), emptySet(), 1).forYou.size == 20)
+        println("60000 titles: ${(System.nanoTime() - began) / 1_000_000} ms")
+    }
+
+    @Test fun keepsWhatWasReallyWatched() {
+        val e = Item("e1", "E", "u", Kind.EPISODE, seriesId = "s1"); val f = Item("f1", "F", "u", Kind.MOVIE)
+        var s = UserState(listOf(Source("s", "S", SourceType.TEST))).remember(f, 1_000, 100_000, 1)
+        assertTrue(s.watchedTitles().isEmpty()) // opened by mistake
+        s = s.remember(f, 50_000, 100_000, 2).remember(e, 99_000, 100_000, 3)
+        assertEquals(listOf("s1", "f1"), s.history.map { it.removePrefix("s/") }); assertEquals("s1", s.watchedTitles().first())
+        assertTrue(s.without("s").history.isEmpty())
+    }
+
     @Test fun addsABackupToWhatIsThere() {
         val phone = UserState(listOf(Source("a", "A", SourceType.XTREAM, "http://h", "u", "p"), Source("f", "F", SourceType.M3U_FILE), Source("g", "G", SourceType.M3U_FILE)), "f", language = "fr", subtitleKey = "k")
             .copy(currentSource = "a").toggleFavorite("c1").finish(listOf("m1"), true).withPin("1234", "x").let { it.copy(lockedGroups = setOf("a/Kids"), currentSource = "f") }

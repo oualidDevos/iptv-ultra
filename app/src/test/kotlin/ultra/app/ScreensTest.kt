@@ -265,6 +265,26 @@ class ScreensTest {
         rule.onNodeWithText("Save a backup").performScrollTo(); shot("phone-backup")
     }
 
+    private fun suggestions(tv: Boolean): Model {
+        val m = start(tv)
+        val more = listOf("Storm Coast", "Night Ferry", "The Long Harbour 2", "Glass Desert", "Red Valley", "Quiet Hours", "Last Signal", "Iron Coast").mapIndexed { i, n -> Item("n$i", n, "http://localhost:1/n$i.mp4", Kind.MOVIE, if (i < 6) "Thriller" else "Comedy", genre = if (i < 5) "Thriller, Crime" else "Comedy", rating = 5f + i / 2) } + Item("n9", "Deep Water", "http://localhost:1/n9.mp4", Kind.MOVIE, "Thriller", genre = "Crime")
+        rule.runOnIdle { m.show(m.user.remember(more.last(), 60_000, 100_000, 5), m.library.copy(movies = films + more), guide, time); m.go(Tab.FILMS) }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400)) // the pause before working them out
+        wait { m.filmPicks.because.isNotEmpty() }
+        return m
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun suggestsFilms() {
+        val m = suggestions(false); shot("phone-suggestions")
+        rule.onNodeWithText("Because you watched Deep Water").assertExists()
+        rule.onAllNodesWithContentDescription("Night Ferry").onFirst().performClick(); rule.runOnIdle { assertEquals("n1", m.openFilm?.id) }
+        wait { rule.onAllNodesWithText("More like this").fetchSemanticsNodes().isNotEmpty() }; shot("phone-more-like-this")
+        rule.runOnIdle { m.openFilm = null; m.change { it.copy(suggestions = false) } }
+        wait { m.filmPicks == Picks() }; rule.onNodeWithText("Because you watched Deep Water").assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvSuggestsFilms() { suggestions(true); shot("tv-suggestions") }
+
     @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvWelcome() { start(true, empty = true); shot("tv-welcome") }
 
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun phoneWelcome() { start(false, empty = true); shot("phone-welcome") }

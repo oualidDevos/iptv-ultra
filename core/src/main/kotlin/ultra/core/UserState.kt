@@ -21,6 +21,9 @@ data class UserState(
     val positions: Map<String, Position> = emptyMap(),
     /** Films and episodes that were watched to the end, or marked so. */
     val finished: Set<String> = emptySet(),
+    /** Films and series that were really watched, the newest first. Suggestions come from these. */
+    val history: List<String> = emptyList(),
+    val suggestions: Boolean = true,
     val lockedGroups: Set<String> = emptySet(),
     val pinHash: String = "",
     val pinSalt: String = "",
@@ -65,9 +68,17 @@ data class UserState(
     fun remember(item: Item, at: Long, length: Long, now: Long): UserState {
         val k = key(item.id)
         if (length <= 0) return this
-        if (at < 15_000 && at < length / 10 || at > length * 95 / 100) return copy(positions = positions - k, finished = if (at > length * 95 / 100 && item.kind != Kind.LIVE) (finished + k).capped() else finished)
+        val barely = at < 15_000 && at < length / 10
+        val history = if (barely || item.kind == Kind.LIVE || item.id.startsWith("xc|")) history else (listOf(key(item.seriesId.ifBlank { item.id })) + history).distinct().take(60)
+        if (barely || at > length * 95 / 100) return copy(history = history, positions = positions - k, finished = if (at > length * 95 / 100 && item.kind != Kind.LIVE) (finished + k).capped() else finished)
         val all = positions + (k to Position(item, at, length, now))
-        return copy(positions = if (all.size <= 200) all else all.entries.sortedByDescending { it.value.seen }.take(200).associate { it.key to it.value }, finished = finished - k)
+        return copy(history = history, positions = if (all.size <= 200) all else all.entries.sortedByDescending { it.value.seen }.take(200).associate { it.key to it.value }, finished = finished - k)
+    }
+
+    /** What suggestions start from, the newest first: also what was watched before [history] was kept. */
+    fun watchedTitles(): List<String> {
+        val p = "${source?.id}/"
+        return (history.filter { it.startsWith(p) }.map { it.removePrefix(p) } + continueWatching().map { it.item.seriesId.ifBlank { it.item.id } } + finished.filter { it.startsWith(p) }.map { it.removePrefix(p) }.reversed()).distinct()
     }
 
     fun isFinished(id: String) = key(id) in finished
@@ -109,6 +120,7 @@ data class UserState(
             recent = recent.filterNot { it.startsWith(p) },
             positions = positions.filterKeys { !it.startsWith(p) },
             finished = finished.filterNot { it.startsWith(p) }.toSet(),
+            history = history.filterNot { it.startsWith(p) },
             lockedGroups = lockedGroups.filterNot { it.startsWith(p) }.toSet(),
             hiddenGroups = hiddenGroups.filterNot { it.startsWith(p) }.toSet(),
         )
