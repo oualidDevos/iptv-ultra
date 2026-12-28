@@ -14,9 +14,9 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import kotlinx.coroutines.CoroutineScope
@@ -29,14 +29,18 @@ import ultra.core.UserState.Companion.OFF
 
 enum class Status { IDLE, LOADING, PLAYING, PAUSED, ERROR }
 
+/** The part of a live channel that can be watched again, in milliseconds on one clock. */
+data class Rewind(val start: Long, val at: Long, val end: Long, val isLive: Boolean)
+
 data class TrackChoice(val label: String, val selected: Boolean, val group: Tracks.Group?, val index: Int)
 
 /** The one player of the app. It outlives the screens and is shared with [PlaybackService]. */
 @OptIn(UnstableApi::class)
 class Playback(private val context: Context, private val scope: CoroutineScope, val casting: Casting) {
+    private val level = LevelProcessor()
     private val local: ExoPlayer = ExoPlayer.Builder(
         context,
-        DefaultRenderersFactory(context).setEnableDecoderFallback(true),
+        Renderers(context, level).setEnableDecoderFallback(true),
     )
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .setHandleAudioBecomingNoisy(true)
@@ -64,6 +68,25 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
     /** The address and files of a finished download of an item, if there is one. */
     var offline: (Item) -> Pair<String, DataSource.Factory>? = { null }
 
+    /** Whether to keep channels for rewinding, and whether to even out their loudness. */
+    var rewinds: () -> Boolean = { false }
+    var levels: () -> Boolean = { false }
+
+    /** What of this channel can be watched again, or null when it can't be rewound. */
+    var rewind by mutableStateOf<Rewind?>(null); private set
+    private var tape: LiveTape? = null
+    /** How far behind the newest data this stream plays by itself, which depends on how the server hands it out. Below 0 while unknown. */
+    private var lag = -1L
+    private val near get() = lag.coerceAtLeast(4_000)
+    /** Addresses that only play when they are opened directly. */
+    private val untaped = HashSet<String>()
+    /** Set when keeping the stream failed, to try it once without. */
+    private var direct = false
+
+    /** Pictures per second of the video that plays, or 0 while that is not known. */
+    var pictureRate by mutableFloatStateOf(0f); private set
+    private val pictureTimes = java.util.Collections.synchronizedList(ArrayList<Long>())
+
     /** Languages to choose by themselves; for subtitles, "off" means none. */
     var languages: () -> Pair<String, String> = { "" to "" }
     var onLanguage: (Int, String) -> Unit = { _, _ -> }
@@ -90,8 +113,19 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         }
     }
 
+    /** The tape connects again by itself. */
+    private val tapeErrors = object : DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo) = C.TIME_UNSET
+    }
+
     init {
+        LiveTape.clean(context)
         local.addListener(Events(local))
+        local.setVideoFrameMetadataListener { time, _, _, _ ->
+            val full = synchronized(pictureTimes) { if (pictureTimes.size >= 100) null else { pictureTimes += time; pictureTimes.takeIf { it.size == 100 }?.toList() } }
+            if (full != null) { val r = ultra.core.pictureRate(full); if (r > 0) scope.launch { pictureRate = r } }
+        }
+        scope.launch { while (true) { delay(500); watchTape() } }
         scope.launch { while (true) { delay(1000); if (remote && player.isPlaying) castAt = player.currentPosition } }
         scope.launch { while (true) { delay(10_000); if (player.isPlaying) savePosition() } }
     }
@@ -116,7 +150,49 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         override fun onPlayerError(error: PlaybackException) { if (current) { if (remote) castFailed() else recover(error) } }
     }
 
+    /** Tells the screen where we are, and the tape what is still needed. */
+    private fun watchTape() {
+        val t = tape
+        val from = t?.from
+        if (t == null || from == null || !hasPlayed) { rewind = null; return }
+        val at = (from.time + local.currentPosition).coerceAtMost(t.tape.end)
+        t.tape.keepFrom = t.tape.point(at)?.offset ?: 0
+        val behind = t.tape.end - at
+        if (lag < 0) lag = behind.coerceIn(4_000, 30_000)
+        rewind = Rewind(minOf(t.tape.start, at), at, t.tape.end, behind < lag + 10_000)
+    }
+
+    private fun endTape() { tape?.close(); tape = null; rewind = null }
+
+    /** Plays the tape from [p] on. */
+    private fun playTape(t: LiveTape, p: ultra.core.Point?, start: Boolean) {
+        t.from = p ?: ultra.core.Point(0, 0, 0, ByteArray(0))
+        val media = media(item ?: return, "tape:live", null)
+        local.setMediaSource(ProgressiveMediaSource.Factory({ t.Reader(p) }).setLoadErrorHandlingPolicy(tapeErrors).createMediaSource(media))
+        local.prepare(); local.playWhenReady = start
+        refresh(); watchTape()
+    }
+
+    /** Goes to a moment of a live channel. */
+    private fun jump(to: Long, forward: Boolean) {
+        val t = tape ?: return
+        if (to > t.tape.end - near) return goLive()
+        t.tape.point(to, forward)?.let { playTape(t, it, player.playWhenReady) }
+    }
+
+    /** Back to what is on right now. */
+    fun goLive() {
+        val t = tape ?: return
+        // Once full, the tape has stopped, and what is on now has to be fetched anew.
+        if (t.tape.finished) { retries = 0; resumeAt = 0; load() } else playTape(t, t.tape.point(t.tape.end - near), true)
+    }
+
     private fun ended() {
+        val t = tape
+        if (item?.kind == Kind.LIVE && t != null && !remote) {
+            val next = t.tape.afterPart(t.from?.part ?: 0)
+            return if (next != null) playTape(t, next, player.playWhenReady) else if (t.tape.failure == null) goLive() else again()
+        }
         if (item?.kind == Kind.LIVE && !player.isCurrentMediaItemSeekable) again()
         else { if (!remote) savePosition() else item?.let { onPosition(it, 1, 1) }; item?.let { i -> scope.launch { if (item?.id == i.id) onEnd(i) } } }
     }
@@ -132,7 +208,7 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         retry?.cancel(); castWatch?.cancel()
         val i = item
         val at = if (i == null || i.kind == Kind.LIVE) 0 else if (remote) castAt else player.currentPosition
-        if (!remote) { local.stop(); local.clearMediaItems() }
+        if (!remote) { local.stop(); local.clearMediaItems(); endTape() }
         player = next
         onPlayer(next)
         if (i != null) begin(i, at, start)
@@ -160,7 +236,9 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
 
     private fun begin(next: Item, from: Long, start: Boolean) {
         retry?.cancel()
+        endTape(); direct = false
         item = next
+        level.channel = next.id.takeIf { next.kind == Kind.LIVE && levels() }
         // A chosen speed stays for the next episode, but makes no sense on live TV.
         if (next.kind == Kind.LIVE && speed != 1f) changeSpeed(1f)
         message = ""
@@ -190,8 +268,15 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         }.map { Attempt(url, it) }
     }
 
+    private fun media(it: Item, url: String, mime: String?) = MediaItem.Builder().setUri(url).setMimeType(mime).setMediaId(it.id)
+        .setMediaMetadata(
+            MediaMetadata.Builder().setTitle(it.name).setArtist(it.group)
+                .setArtworkUri(it.logo.takeIf { l -> l.startsWith("http") }?.let(Uri::parse)).build(),
+        ).build()
+
     private fun load(start: Boolean = true) {
         val it = item ?: return
+        endTape(); lag = -1; pictureTimes.clear()
         val a = attempts[attempt]
         val headers = it.headers
         val network = DefaultHttpDataSource.Factory()
@@ -201,11 +286,7 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
             .setConnectTimeoutMs(15_000).setReadTimeoutMs(20_000)
         val shared = if (remote) casting.relay.address(a.url, headers) else a.url
         if (shared == null) { message = tr("Connect to the same Wi-Fi as the Chromecast first."); status = Status.ERROR; return }
-        val media = MediaItem.Builder().setUri(shared).setMimeType(a.mime).setMediaId(it.id)
-            .setMediaMetadata(
-                MediaMetadata.Builder().setTitle(it.name).setArtist(it.group)
-                    .setArtworkUri(it.logo.takeIf { l -> l.startsWith("http") }?.let(Uri::parse)).build(),
-            ).build()
+        val media = media(it, shared, a.mime)
         if (remote) {
             status = Status.LOADING
             player.setMediaItem(media, resumeAt)
@@ -215,6 +296,7 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
             castWatch = scope.launch { delay(25_000); if (!hasPlayed) castFailed() }
             return
         }
+        if (it.kind == Kind.LIVE && !direct && a.url.startsWith("http") && a.url !in untaped && rewinds()) LiveTape.begin(context, a.url, network)?.let { t -> tape = t; return playTape(t, null, start) }
         val source = item?.let(offline)?.second ?: DefaultDataSource.Factory(context, network)
         local.setMediaSource(DefaultMediaSourceFactory(source).setLoadErrorHandlingPolicy(loadErrors).createMediaSource(media))
         if (resumeAt > 0) local.seekTo(resumeAt)
@@ -225,9 +307,14 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
 
     private fun recover(e: PlaybackException) {
         val live = item?.kind == Kind.LIVE
+        val t = tape
         when {
+            // Without the tape there is no rewinding, but the channel may still play.
+            t != null && !hasPlayed && t.tape.failure !is HttpDataSource.InvalidResponseCodeException -> { if (t.tape.failure is ultra.core.NotTapeable) attempts.getOrNull(attempt)?.let { untaped += it.url }; direct = true; load() }
+            // The picture broke off but the tape goes on.
+            t != null && !t.tape.finished && retries < 3 -> { retries++; goLive() }
             e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> { player.seekToDefaultPosition(); player.prepare() }
-            !hasPlayed && attempt + 1 < attempts.size -> { attempt++; load() }
+            !hasPlayed && attempt + 1 < attempts.size -> { attempt++; direct = false; load() }
             live && hasPlayed && retries < 6 -> again()
             else -> { message = describe(e); status = Status.ERROR; savePosition() }
         }
@@ -256,11 +343,15 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
     }
 
     fun stop() {
-        savePosition(); retry?.cancel(); castWatch?.cancel(); item = null
-        player.stop(); player.clearMediaItems(); status = Status.IDLE; message = ""
+        savePosition(); retry?.cancel(); castWatch?.cancel(); item = null; pictureRate = 0f
+        player.stop(); player.clearMediaItems(); endTape(); status = Status.IDLE; message = ""
     }
 
+    /** Goes to a moment of what can be rewound. */
+    fun rewindTo(at: Long) = jump(at, at > (rewind?.at ?: 0))
+
     fun seekBy(ms: Long) {
+        rewind?.let { watchTape(); return jump((rewind ?: it).at + ms, ms > 0) }
         val end = player.duration.takeIf { it != C.TIME_UNSET } ?: return
         player.seekTo((player.currentPosition + ms).coerceIn(0, end))
     }

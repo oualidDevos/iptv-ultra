@@ -113,6 +113,8 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         playback.onPosition = { item, at, length -> change { it.remember(item, at, length, System.currentTimeMillis()) } }
         playback.onEnd = { if (it.kind == Kind.EPISODE && canStep(1)) step(1) }
         playback.offline = { downloads.offline(user.key(it.id)) }
+        playback.rewinds = { user.rewindLive }
+        playback.levels = { user.sameVolume }
         playback.languages = { user.audioLanguage to user.subtitleLanguage }
         playback.onLanguage = { type, l -> change { if (type == androidx.media3.common.C.TRACK_TYPE_TEXT) it.copy(subtitleLanguage = l) else it.copy(audioLanguage = l) } }
         scope.launch { snapshotFlow { playback.item?.id }.collectLatest { loadSubtitles() } }

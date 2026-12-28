@@ -47,7 +47,7 @@ fun UserState.plus(b: Backup, newId: () -> String): Merged {
     val pin = !hasPin && other.hasPin
     val base = if (!fresh) this else copy(
         keepPlayingInBackground = other.keepPlayingInBackground, sortLive = other.sortLive, sortMovies = other.sortMovies, sortSeries = other.sortSeries,
-        suggestions = other.suggestions, subtitleSize = other.subtitleSize, subtitleBox = other.subtitleBox, startWithLastChannel = other.startWithLastChannel, language = other.language,
+        suggestions = other.suggestions, rewindLive = other.rewindLive, matchRate = other.matchRate, sameVolume = other.sameVolume, subtitleSize = other.subtitleSize, subtitleBox = other.subtitleBox, startWithLastChannel = other.startWithLastChannel, language = other.language,
         subtitleLanguage = other.subtitleLanguage, audioLanguage = other.audioLanguage, searchLanguage = other.searchLanguage,
         currentSource = ids[other.currentSource].orEmpty(),
     )

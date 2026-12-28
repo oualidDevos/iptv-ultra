@@ -24,6 +24,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import ultra.core.Kind
+import ultra.core.bestRefreshRate
 
 class MainActivity : ComponentActivity() {
     private val model get() = (application as UltraApp).model
@@ -41,10 +42,14 @@ class MainActivity : ComponentActivity() {
             val full = model.full && model.playback.item != null
             val playing = !model.playback.remote && (model.playback.status == Status.PLAYING || model.playback.status == Status.LOADING)
             LaunchedEffect(full) { fullScreen(full) }
-            LaunchedEffect(playing) {
-                if (playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            // A TV would otherwise go to its screen saver, and the channel would be let go.
+            val paused = tv && model.playback.rewind != null && model.playback.status == Status.PAUSED
+            LaunchedEffect(playing, paused) {
+                if (playing || paused) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
+            val rate = model.playback.pictureRate
+            LaunchedEffect(full, rate, model.user.matchRate) { if (tv) matchScreen(if (full && model.user.matchRate) rate else 0f) }
             LaunchedEffect(full, playing) {
                 if (canPip && Build.VERSION.SDK_INT >= 31) setPictureInPictureParams(pipParams().setAutoEnterEnabled(full && playing).build())
             }
@@ -63,6 +68,19 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
         }
+    }
+
+    /** Shows video evenly, by switching the TV to a rate that fits. 0 goes back to the usual one. */
+    @Suppress("DEPRECATION") // Context.getDisplay needs Android 11
+    private fun matchScreen(video: Float) {
+        val now = windowManager.defaultDisplay
+        val id = if (video <= 0) 0 else {
+            val mode = now.mode
+            val same = now.supportedModes.filter { it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight }
+            val best = bestRefreshRate(video, same.map { it.refreshRate }, mode.refreshRate) ?: return
+            same.first { it.refreshRate == best }.modeId
+        }
+        if (window.attributes.preferredDisplayModeId != id) window.attributes = window.attributes.apply { preferredDisplayModeId = id }
     }
 
     private fun pipParams() = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))

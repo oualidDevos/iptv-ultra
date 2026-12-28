@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -91,8 +93,8 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
             e.key == Key.MediaPlay -> p.player.play()
             e.key == Key.MediaPause -> p.player.pause()
             e.key == Key.MediaStop -> { p.stop(); m.full = false }
-            e.key == Key.MediaFastForward && !live -> { p.seekBy(30_000); controls = true }
-            e.key == Key.MediaRewind && !live -> { p.seekBy(-30_000); controls = true }
+            e.key == Key.MediaFastForward && (!live || p.rewind != null) -> { p.seekBy(30_000); controls = true }
+            e.key == Key.MediaRewind && (!live || p.rewind != null) -> { p.seekBy(-30_000); controls = true }
             !live && (e.key == Key.MediaNext || e.key == Key.ChannelUp) -> { m.step(1); controls = true }
             !live && (e.key == Key.MediaPrevious || e.key == Key.ChannelDown) -> { m.step(-1); controls = true }
             live && e.key == Key.ChannelUp -> { m.zap(1); controls = true }
@@ -115,10 +117,10 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
 
     Box(
         Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent(::key).focusRequester(screen).focusable()
-            .pointerInput(live) {
+            .pointerInput(live, p.rewind != null) {
                 // Tapping twice on the left or right side skips 10 seconds.
                 detectTapGestures(
-                    onDoubleTap = if (live) null else { at ->
+                    onDoubleTap = if (live && p.rewind == null) null else { at ->
                         val third = size.width / 3f
                         if (at.x < third) p.seekBy(-10_000) else if (at.x > third * 2) p.seekBy(10_000) else p.toggle()
                         controls = true; touched++
@@ -157,15 +159,12 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
                     .safeDrawingPadding().padding(24.dp, 48.dp, 24.dp, 18.dp),
                 Arrangement.spacedBy(12.dp),
             ) {
-                if (live && !isTv) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Action(tr("Channels"), Icons.Channels) { controls = false; channels = true }
-                    Action(tr("Last channel"), Icons.Swap) { m.lastChannel(); touched++ }
-                }
-                if (live) NowNext(m, item) else SeekBar(p) { touched++ }
+                if (live) NowNext(m, item)
+                if (live) p.rewind?.let { RewindBar(p, it) { touched++ } } else SeekBar(p) { touched++ }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // A phone has the main buttons in the middle of the picture, within reach of both thumbs.
                     if (isTv || p.status == Status.ERROR) MainButtons(m, live, 54.dp, playButton) { touched++ }
-                    if (live && isTv) {
+                    if (live) {
                         IconPress(Icons.Channels, tr("Channels"), size = 54.dp) { controls = false; channels = true }
                         IconPress(Icons.Swap, tr("Last channel"), size = 54.dp) { m.lastChannel(); touched++ }
                     }
@@ -304,12 +303,13 @@ private fun MainButtons(m: Model, live: Boolean, size: Dp, play: FocusRequester,
         if (live || m.canStep(by)) IconPress(icon, label, size = size, glyph = glyph) { if (live) m.zap(by) else m.step(by); onUse() }
     }
     step(Icons.Previous, if (live) tr("Previous channel") else tr("Previous"), -1)
-    if (!live && !error) Skip10(false, size) { p.seekBy(-10_000); onUse() }
+    val skips = !error && (!live || p.rewind != null)
+    if (skips) Skip10(false, size) { p.seekBy(-10_000); onUse() }
     IconPress(
         if (error) Icons.Refresh else if (on) Icons.Pause else Icons.Play, if (error) tr("Try again") else if (on) tr("Pause") else tr("Play"),
         Modifier.focusRequester(play), Raised.copy(alpha = 0.85f), size, glyph,
     ) { p.toggle(); onUse() }
-    if (!live && !error) Skip10(true, size) { p.seekBy(10_000); onUse() }
+    if (skips) Skip10(true, size) { p.seekBy(10_000); onUse() }
     step(Icons.Next, if (live) tr("Next channel") else tr("Next"), 1)
 }
 
@@ -358,6 +358,41 @@ private fun SeekBar(p: Playback, onUse: () -> Unit) {
             Box(Modifier.fillMaxWidth(part.coerceIn(0f, 1f)).height(if (focused) 10.dp else 5.dp).background(if (focused) Ink else OnAir, Round))
         }
         T(if (length > 0) duration(length) else "", size = 15.sp)
+    }
+}
+
+/** How far a live channel can be rewound, and where we are in it. */
+@Composable
+private fun RewindBar(p: Playback, r: Rewind, onUse: () -> Unit) {
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val length = (r.end - r.start).coerceAtLeast(1)
+    val now by rememberUpdatedState(r)
+    fun at(part: Float) = now.start + (part.coerceIn(0f, 1f) * (now.end - now.start)).toLong()
+    val part = drag ?: if (r.isLive) 1f else (r.at - r.start).toFloat() / length
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(
+            Modifier.weight(1f).height(32.dp).semantics { contentDescription = tr("Rewind this channel") }
+                .onKeyEvent { e ->
+                    val step = when (e.key) { Key.DirectionLeft -> -10_000L; Key.DirectionRight -> 10_000L; else -> 0L }
+                    if (step == 0L) false else { if (e.type == KeyEventType.KeyDown) { p.seekBy(step); onUse() }; true }
+                }
+                .focusable(interactionSource = source)
+                .pointerInput(Unit) { detectTapGestures { p.rewindTo(at(it.x / size.width)); onUse() } }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(onDragEnd = { drag?.let { p.rewindTo(at(it)) }; drag = null }, onDragCancel = { drag = null }) { c, _ -> drag = (c.position.x / size.width).coerceIn(0f, 1f); onUse() }
+                },
+            Alignment.CenterStart,
+        ) {
+            Box(Modifier.fillMaxWidth().height(if (focused) 10.dp else 5.dp).background(Ink.copy(alpha = 0.3f), Round))
+            Box(Modifier.fillMaxWidth(part.coerceIn(0f, 1f)).height(if (focused) 10.dp else 5.dp).background(if (focused) Ink else OnAir, Round))
+        }
+        if (r.isLive && drag == null) T(tr("Live"), size = 15.sp, bold = true)
+        else {
+            T("-" + duration((r.end - (drag?.let(::at) ?: r.at)).coerceAtLeast(0)), size = 15.sp)
+            Action(tr("Go to live")) { p.goLive(); onUse() }
+        }
     }
 }
 

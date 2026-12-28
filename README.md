@@ -17,6 +17,7 @@ A personal IPTV player for Android phones and Android TV, in one app. It is a pl
 - Search inside a category, or for a category by name
 - The channel list over the picture, and a jump back to the last channel
 - Suggestions from what was watched, worked out on the device (`Taste.kt`), and "More like this" on each page
+- Pausing and rewinding live channels (`Tape.kt`), the same loudness on every channel, and a TV's refresh rate matched to the video
 - Watched marks on movies and episodes
 - Copying everything from the phone to the TV by QR code, and a backup file
 - Subtitle search on opensubtitles.com, with your own key

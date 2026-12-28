@@ -221,7 +221,7 @@ class ScreensTest {
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun changesChannelOverThePicture() {
         val m = start(false)
         rule.runOnIdle { m.watch(live[0], live) }; shot("phone-live-full")
-        rule.onNodeWithText("Channels").performClick(); shot("phone-channels")
+        rule.onNodeWithContentDescription("Channels").performClick(); shot("phone-channels")
         rule.onNodeWithText("Sport Un").performClick(); rule.runOnIdle { assertEquals("c1", m.playback.item?.id); assertTrue(m.full) }
         rule.onNodeWithText("All").performClick(); rule.onNodeWithText("Family").performClick(); rule.onNodeWithText("Canal Cuisine").assertExists()
         rule.runOnIdle { m.lastChannel(); assertEquals("c0", m.playback.item?.id); m.lastChannel(); assertEquals("c1", m.playback.item?.id); m.full = false }

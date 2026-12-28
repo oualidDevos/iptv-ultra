@@ -24,6 +24,12 @@ data class UserState(
     /** Films and series that were really watched, the newest first. Suggestions come from these. */
     val history: List<String> = emptyList(),
     val suggestions: Boolean = true,
+    /** Keeps the last while of a channel, to pause and rewind it. */
+    val rewindLive: Boolean = true,
+    /** On a TV: switches the screen to the rate of the video. */
+    val matchRate: Boolean = true,
+    /** Brings channels to the same loudness. */
+    val sameVolume: Boolean = true,
     val lockedGroups: Set<String> = emptySet(),
     val pinHash: String = "",
     val pinSalt: String = "",

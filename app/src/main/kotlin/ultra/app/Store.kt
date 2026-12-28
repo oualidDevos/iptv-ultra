@@ -21,7 +21,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import ultra.core.*
 
-const val VERSION = "0.10"
+const val VERSION = "0.11"
 const val USER_AGENT = "IptvUltra/$VERSION (Android) ExoPlayer"
 
 class HttpException(val code: Int) : IOException("HTTP $code")
