@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         (application as UltraApp).visible = true
         model.lookForUpdate()
+        model.cameBack()
         // Being connected is what lets the service show media controls and keep playing after the app is left.
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
     }
@@ -112,6 +113,7 @@ class MainActivity : ComponentActivity() {
         (application as UltraApp).visible = false
         val p = model.playback
         p.savePosition()
+        model.left()
         if (tv && p.item?.kind == Kind.LIVE) p.stop().also { model.full = false }
         else if (tv || !model.user.keepPlayingInBackground && !p.remote) p.player.pause()
         controller?.let(MediaController::releaseFuture)

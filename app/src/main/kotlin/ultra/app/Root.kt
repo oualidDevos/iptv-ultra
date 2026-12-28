@@ -24,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ultra.core.Release
 import ultra.core.Reminder
+import ultra.core.person
 
 private val icons = mapOf(
     Tab.HOME to Icons.Home, Tab.LIVE to Icons.Tv, Tab.GUIDE to Icons.Guide, Tab.FILMS to Icons.Film,
@@ -42,6 +43,7 @@ fun Root(m: Model, pip: (() -> Unit)?) = CompositionLocalProvider(LocalLayoutDir
         !m.ready -> Unit
         m.full && playing -> PlayerScreen(m, pip)
         m.user.sources.isEmpty() || m.addingSource -> AddSource(m)
+        m.choosing -> PeopleScreen(m)
         else -> {
             BackHandler(m.openDownloads || m.openArchive != null || m.openFilm != null || m.openSeries != null || m.tab != Tab.HOME) {
                 if (m.openDownloads) m.openDownloads = false else if (m.openArchive != null) m.openArchive = null else if (m.openFilm != null) m.openFilm = null else if (m.openSeries != null) m.openSeries = null else m.tab = Tab.HOME
@@ -145,7 +147,7 @@ private fun Screen(m: Model, wide: Boolean, kept: SaveableStateHolder) {
     else if (archive != null) ArchivePage(m, archive)
     else if (film != null) key(film.id) { FilmPage(m, film) }
     else if (series != null) key(series.id) { SeriesPage(m, series) }
-    else kept.SaveableStateProvider("${m.user.source?.id}/${m.tab}") { TabScreen(m, wide) }
+    else kept.SaveableStateProvider("${m.user.profile}/${m.user.source?.id}/${m.tab}") { TabScreen(m, wide) }
 }
 
 @Composable
@@ -163,6 +165,11 @@ private fun TabScreen(m: Model, wide: Boolean) = when (m.tab) {
 private fun Rail(m: Model) = Column(Modifier.width(148.dp).fillMaxHeight().background(Panel).padding(10.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(4.dp)) {
     T("Iptv Ultra", Modifier.padding(start = 12.dp, top = 10.dp), 21.sp, bold = true)
     ColourBars(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 14.dp).fillMaxWidth(), 5.dp)
+    m.user.person?.let { p ->
+        Press({ m.askWho() }, Modifier.fillMaxWidth().height(48.dp), label = tr("%s, switch person", p.name)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Face(p, 24.dp); T(p.name, lines = 1) }
+        }
+    }
     Tab.entries.forEach { t ->
         Press({ m.go(t) }, Modifier.fillMaxWidth().height(48.dp), base = if (m.tab == t) Raised else Color.Transparent, active = m.tab == t) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Glyph(icons.getValue(t), 22.dp); T(tr(t.label), bold = m.tab == t, lines = 1) }

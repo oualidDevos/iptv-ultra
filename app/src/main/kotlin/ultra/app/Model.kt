@@ -87,7 +87,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     /** When the sleep timer stops playback, or null. */
     var sleepAt by mutableStateOf<Long?>(null); private set
     private var sleep: Job? = null
-    /** Suggestions. Kept above [init], which starts filling them. */
+    // Suggestions
     var filmPicks by mutableStateOf(Picks()); private set
     var seriesPicks by mutableStateOf(Picks()); private set
     var newFilms by mutableStateOf(emptyList<Item>()); private set
@@ -116,25 +116,43 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         Sort.RATING -> sortedByDescending(rating)
     }
 
-    init {
-        playback.onPosition = { item, at, length -> change { it.remember(item, at, length, System.currentTimeMillis()) } }
-        playback.onEnd = { if (it.kind == Kind.EPISODE && canStep(1)) step(1) }
-        playback.offline = { downloads.offline(user.key(it.id)) }
-        playback.rewinds = { user.rewindLive }
-        recorder.onProblem = { notice = it }
-        playback.levels = { user.sameVolume }
-        playback.languages = { user.audioLanguage to user.subtitleLanguage }
-        playback.onLanguage = { type, l -> change { if (type == androidx.media3.common.C.TRACK_TYPE_TEXT) it.copy(subtitleLanguage = l) else it.copy(audioLanguage = l) } }
-        scope.launch { snapshotFlow { playback.item?.id }.collectLatest { loadSubtitles() } }
-        scope.launch {
-            user = withContext(Dispatchers.IO) { store.user() }
-            Words.use(user.language)
-            loadSource()
-            ready = true
-            if (user.startWithLastChannel && playback.item == null) channels(RECENT).firstOrNull()?.let { tab = Tab.LIVE; play(it, live) }
+    // The people who use the app
+
+    /** Whether "Who is watching?" is on screen. */
+    var choosing by mutableStateOf(false)
+    /** Whether somebody was picked since the app started, so that the question can be closed without an answer. */
+    var chosen = false; private set
+    private var leftAt = 0L
+
+    private fun startPlaying() { if (user.startWithLastChannel && playback.item == null) channels(RECENT).firstOrNull()?.let { tab = Tab.LIVE; play(it, live) } }
+
+    fun askWho() { chosen = true; choosing = true }
+    fun left() { leftAt = System.currentTimeMillis() }
+    /** After some hours, it may be somebody else who comes back. */
+    fun cameBack() { if (ready && leftAt > 0 && System.currentTimeMillis() - leftAt > 3 * Store.HOUR && user.askWho && user.profiles.size > 1 && playback.item == null) choosing = true }
+
+    fun choose(id: String) {
+        val first = !chosen
+        chosen = true; choosing = false
+        if (id != user.profile) {
+            // Saves where the film stopped, for the one who was watching it.
+            playback.stop()
+            unlocked = false
+            change { it.switchTo(id) }
+            reset()
         }
-        scope.launch { suggest() }
-        scope.launch { while (true) { delay(20_000); now = System.currentTimeMillis() } }
+        if (first) startPlaying()
+    }
+
+    /** Whoever used the app so far gets a profile too, the first time. */
+    fun addProfile(name: String, color: Int) = change { u ->
+        val first = Profile(UUID.randomUUID().toString().take(8), tr("Me"), if (color == 0) 1 else 0)
+        u.add(Profile(UUID.randomUUID().toString().take(8), name.trim(), color), first)
+    }
+    fun editProfile(id: String, name: String, color: Int) = change { u -> u.copy(profiles = u.profiles.map { if (it.id == id) it.copy(name = name.trim(), color = color) else it }) }
+    fun removeProfile(id: String) {
+        if (id == user.profile) { playback.stop(); full = false }
+        change { it.removeProfile(id) }
     }
 
     // Suggestions
@@ -275,7 +293,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         val i = recorder.item(r)
         if (playback.item?.id == i.id) { playback.stop(); full = false }
         recorder.delete(r.id)
-        change { u -> u.copy(positions = u.positions.filterKeys { !it.endsWith("/${i.id}") }) }
+        change { u -> u.forEveryone { p -> p.copy(positions = p.positions.filterKeys { !it.endsWith("/${i.id}") }) } }
     }
 
     /** How many devices the account may use at once, or 0 when that isn't known. */
@@ -287,7 +305,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         scope.launch {
             while (!ready) delay(50)
             val r = user.reminders.firstOrNull { it.id == id } ?: return@launch
-            due = null
+            due = null; choosing = false
             useSource(r.source)
             watch(r.item, live)
         }
@@ -537,7 +555,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         guide = g ?: emptyMap()
         val old = System.currentTimeMillis() - library.updatedAt > 12 * Store.HOUR
         if (l == null || old || !library.isComplete) refresh(quiet = l != null)
-        else if (withContext(Dispatchers.IO) { store.guideAge(s.id) } > 6 * Store.HOUR) refreshGuide(s)
+        else if (withContext(Dispatchers.IO) { store.guideAge(s.id) } > 6 * Store.HOUR) loading = scope.launch { refreshGuide(s) } // the app opens meanwhile
     }
 
     fun refresh(quiet: Boolean = false) {
@@ -630,7 +648,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         if (current) { reset(); loading = scope.launch { loadSource() } }
     }
 
-    private fun reset() { group = ALL; openSeries = null; openFilm = null; openArchive = null; openDownloads = false; full = false; zapList = emptyList(); tab = Tab.HOME; devices = 0 }
+    private fun reset() { group = ALL; openSeries = null; openFilm = null; openArchive = null; openDownloads = false; full = false; zapList = emptyList(); lastOpened = ""; filter = null; tab = Tab.HOME; devices = 0 }
 
     suspend fun episodes(s: Series): Pair<Details, List<Episode>> {
         if (s.remoteId.isBlank()) return Details(s.plot) to s.episodes
@@ -684,4 +702,27 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
 
     /** For tests: puts content on screen without files or network. */
     internal fun show(u: UserState, lib: Library, g: Guide, time: Long) { user = u; library = lib; guide = g; now = time; ready = true }
+
+    // Stays at the end: what is launched here can run at once, and needs everything above to be there.
+    init {
+        playback.onPosition = { item, at, length -> change { it.remember(item, at, length, System.currentTimeMillis()) } }
+        playback.onEnd = { if (it.kind == Kind.EPISODE && canStep(1)) step(1) }
+        playback.offline = { downloads.offline(user.key(it.id)) }
+        playback.rewinds = { user.rewindLive }
+        recorder.onProblem = { notice = it }
+        playback.levels = { user.sameVolume }
+        playback.languages = { user.audioLanguage to user.subtitleLanguage }
+        playback.onLanguage = { type, l -> change { if (type == androidx.media3.common.C.TRACK_TYPE_TEXT) it.copy(subtitleLanguage = l) else it.copy(audioLanguage = l) } }
+        scope.launch { snapshotFlow { playback.item?.id }.collectLatest { loadSubtitles() } }
+        scope.launch {
+            user = withContext(Dispatchers.IO) { store.user() }
+            Words.use(user.language)
+            loadSource()
+            choosing = user.askWho && user.profiles.size > 1
+            ready = true
+            if (!choosing) startPlaying()
+        }
+        scope.launch { suggest() }
+        scope.launch { while (true) { delay(20_000); now = System.currentTimeMillis() } }
+    }
 }

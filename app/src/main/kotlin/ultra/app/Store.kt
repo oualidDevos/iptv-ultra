@@ -23,8 +23,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import ultra.core.*
 
 const val VERSION = "0.14"
-/** Where new versions are published. */
-private const val RELEASES = "https://api.github.com/repos/oualidDevos/iptv-ultra/releases/latest"
+/** Where new versions can be published: as a release on GitHub, or as files on the branch "app" with a description of the same form. */
+private val RELEASES = listOf("https://api.github.com/repos/oualidDevos/iptv-ultra/releases/latest", "https://raw.githubusercontent.com/oualidDevos/iptv-ultra/app/latest.json")
 const val USER_AGENT = "IptvUltra/$VERSION (Android) ExoPlayer"
 
 class HttpException(val code: Int) : IOException("HTTP $code")
@@ -157,8 +157,15 @@ class Store(private val context: Context) {
 
     /** The newest version, or null when none is published. */
     fun release(): Release? {
-        val a = ask.send("GET", RELEASES, mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "IptvUltra"), null)
-        return when (a.code) { 200 -> Release.read(a.body); 404 -> null; else -> throw HttpException(a.code) }
+        val answers = RELEASES.map { url ->
+            runCatching {
+                val a = ask.send("GET", url, mapOf("User-Agent" to "IptvUltra"), null)
+                when (a.code) { 200 -> Release.read(a.body); 404 -> null; else -> throw HttpException(a.code) }
+            }
+        }
+        val found = answers.mapNotNull { it.getOrNull() }
+        if (found.isEmpty()) answers.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
+        return found.reduceOrNull { a, b -> if (b.isNewerThan(a.version)) b else a }
     }
 
     /** Downloads a version, unless that was done before. [progress] gets the part that is there, and may throw to stop it. */

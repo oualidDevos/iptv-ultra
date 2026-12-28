@@ -249,6 +249,35 @@ class CoreTest {
         assertTrue(m.state.checkPin("1234")); assertEquals("", m.state.language); assertEquals("k", m.state.subtitleKey)
     }
 
+    @Test fun keepsPeopleApart() {
+        val films = (1..2).map { Item("m$it", "M$it", "u", Kind.MOVIE) }
+        var s = UserState(listOf(Source("a", "A", SourceType.XTREAM, "http://h", "u", "p"))).toggleFavorite("c1").watched("c1").remember(films[0], 50_000, 100_000, 1).finish(listOf("m9"), true)
+        val before = s.personal
+        s = s.add(Profile("2", "Sara", 1), Profile("1", "Me"))
+        assertEquals("Me", s.person?.name); assertEquals(before, s.personal) // what was there stays with the first person
+        s = s.switchTo("2"); assertEquals(Personal(), s.personal)
+        s = s.toggleFavorite("c2").remember(films[1], 50_000, 100_000, 2)
+        s = Backup.read(Backup(s).write())!!.state
+        assertEquals(before, s.switchTo("1").personal); assertEquals(setOf("a/c2"), s.switchTo("1").switchTo("2").favorites)
+        assertEquals(s, s.switchTo("2")); assertEquals(s, s.switchTo("nobody"))
+        assertEquals(Personal(), s.without("a").switchTo("1").personal)
+        // Removing the one who is using it goes to the other, and one person needs no profiles.
+        s.removeProfile("2").let { assertEquals(before, it.personal); assertTrue(it.profiles.isEmpty() && it.person == null) }
+        s.removeProfile("1").let { assertEquals(setOf("a/c2"), it.favorites); assertTrue(it.profiles.isEmpty()) }
+
+        // To another device: with nothing on it, without profiles, and with some.
+        fun ids() = { "new" }
+        UserState().plus(Backup(s), ids()).state.let { assertEquals("Sara", it.person?.name); assertEquals(setOf("a/c2"), it.favorites); assertEquals(before, it.switchTo("1").personal) }
+        val tv = UserState(listOf(Source("t", "T", SourceType.XTREAM, "http://h", "u", "p"))).toggleFavorite("c3")
+        tv.plus(Backup(s), ids()).state.let { assertEquals(setOf("t/c2", "t/c3"), it.favorites); assertEquals(setOf("t/c1"), it.switchTo("1").favorites) }
+        tv.add(Profile("2", "Omar"), Profile("1", "sara")).plus(Backup(s), ids()).state.let {
+            assertEquals(listOf("sara", "Omar", "Me"), it.profiles.map { p -> p.name }); assertEquals(setOf("t/c2", "t/c3"), it.favorites)
+            assertEquals("new", it.profiles.last().id); assertEquals(setOf("t/c1"), it.switchTo("new").favorites); assertEquals(emptySet(), it.switchTo("2").favorites)
+        }
+        // From a device without profiles, it goes to whoever is using this one.
+        s.plus(Backup(tv), ids()).state.let { assertEquals(setOf("a/c2", "a/c3"), it.favorites); assertEquals(setOf("a/c1"), it.switchTo("1").favorites) }
+    }
+
     @Test fun sendsCopiesOnlyToTheHomeNetwork() {
         listOf("192.168.1.5:8899/abcd2", "10.0.0.2:41000/abcde", "172.20.1.1:80/zzzzz").forEach { assertTrue(isHomeAddress(it), it) }
         listOf("8.8.8.8:8899/abcde", "172.32.0.1:80/abcde", "192.168.1.5:8899/", "evil.example:80/abcde", "192.168.1.5:80@evil.example/abcde", "192.168.1.5.evil.example:80/abcde").forEach { assertFalse(isHomeAddress(it), it) }

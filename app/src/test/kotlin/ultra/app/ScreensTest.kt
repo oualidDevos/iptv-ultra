@@ -388,14 +388,47 @@ class ScreensTest {
         rule.onNodeWithText("Sport Un").assertExists()
     }
 
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun peopleHaveTheirOwnThings() {
+        val m = suggestions(false)
+        rule.runOnIdle { m.go(Tab.SETTINGS) }
+        rule.onNodeWithText("Add a person").performScrollTo().performClick(); rule.waitForIdle(); shot("phone-person")
+        rule.onNodeWithContentDescription("Name").performTextInput("Sara"); rule.onNodeWithText("Save").performClick()
+        rule.runOnIdle { assertEquals(listOf("Me", "Sara"), m.user.profiles.map { it.name }); assertTrue(m.user.isFavorite("c2")) }
+        rule.onNodeWithText("Ask who is watching").performScrollTo(); shot("phone-people-settings")
+        rule.runOnIdle { m.go(Tab.HOME) }; shot("phone-home-person")
+        rule.onNodeWithContentDescription("Me, switch person").performClick(); shot("phone-who")
+        rule.onNodeWithText("Sara").performClick()
+        rule.runOnIdle { assertFalse(m.choosing || m.user.isFavorite("c2")); assertTrue(m.user.continueWatching().isEmpty()) }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
+        wait { m.filmPicks == Picks() }; rule.onNodeWithText("Continue watching").assertDoesNotExist(); shot("phone-home-sara")
+        rule.runOnIdle { m.change { it.toggleFavorite("c5") }; m.askWho() }
+        rule.onNodeWithText("Me").performClick()
+        rule.runOnIdle { assertTrue(m.user.isFavorite("c2") && !m.user.isFavorite("c5")) }; rule.onNodeWithText("Continue watching").assertExists()
+        // Another name, then only one person again.
+        rule.runOnIdle { m.go(Tab.SETTINGS) }
+        rule.onNodeWithText("Me").performScrollTo().performClick(); rule.onNodeWithContentDescription("Name").performTextReplacement("Nadia"); rule.onNodeWithText("Save").performClick()
+        rule.runOnIdle { assertEquals("Nadia", m.user.person?.name) }
+        rule.onNodeWithContentDescription("Remove Sara").performScrollTo().performClick(); rule.onNodeWithText("Remove").performClick()
+        rule.runOnIdle { assertTrue(m.user.profiles.isEmpty() && m.user.isFavorite("c2")) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvAsksWhoIsWatching() {
+        val m = start(true)
+        rule.runOnIdle { m.addProfile("Sara", 3); m.addProfile("Youssef", 5); m.go(Tab.HOME); m.askWho() }
+        rule.waitUntil(5000) { rule.onAllNodes(isFocused() and hasText("Me")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodes(isFocused()).onFirst().performKeyInput { pressKey(Key.DirectionRight) }; rule.waitForIdle(); shot("tv-who")
+        rule.onAllNodes(isFocused()).onFirst().performKeyInput { pressKey(Key.Enter) }
+        rule.runOnIdle { assertEquals("Sara", m.user.person?.name) }; shot("tv-home-sara")
+    }
+
     private fun updating(tv: Boolean): Model {
         val apk = ByteArray(300_000) { it.toByte() }
         val sum = java.security.MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }
         val app = RuntimeEnvironment.getApplication() as UltraApp
         val m = start(tv)
         app.store.ask = Ask { _, url, _, _ ->
-            assertEquals("https://api.github.com/repos/oualidDevos/iptv-ultra/releases/latest", url)
-            Answer(200, """{"tag_name":"v99.1","body":"Profiles: everyone gets their own favorites.\r\nFixes for the guide.","assets":[{"name":"a.apk","size":${apk.size},"digest":"sha256:$sum","browser_download_url":"https://localhost:1/a.apk"}]}""")
+            // GitHub refuses for a while when it is asked too often; the other place still answers.
+            if (url.startsWith("https://api.github.com/")) Answer(403, "{}") else Answer(200, """{"tag_name":"v99.1","body":"Profiles: everyone gets their own favorites.\r\nFixes for the guide.","assets":[{"name":"a.apk","size":${apk.size},"digest":"sha256:$sum","browser_download_url":"https://localhost:1/a.apk"}]}""")
         }
         rule.runOnIdle { m.go(Tab.HOME); m.lookForUpdate() }
         wait { m.update != null }

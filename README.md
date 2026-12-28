@@ -21,6 +21,7 @@ A personal IPTV player for Android phones and Android TV, in one app. It is a pl
 - A Home screen, and descriptions, posters, cast, trailers and suggestions from TMDB with your own free key (`Tmdb.kt`)
 - New versions from this repository's releases, installed from inside the app (`Release.kt`)
 - Recording live channels, now or planned from the guide (`Recorder.kt`, `Recording.kt`)
+- Profiles: own favorites, history and suggestions for each person (`Profiles.kt`)
 - Watched marks on movies and episodes
 - Copying everything from the phone to the TV by QR code, and a backup file
 - Subtitle search on opensubtitles.com, with your own key
@@ -48,7 +49,7 @@ The screen tests save pictures of each screen to `app/build/screens`.
 
 A release build is signed when `signing.properties` exists in the project root, with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. That file and the key stay out of git. An update only installs over the app when it is signed with the same key.
 
-The app offers the latest GitHub release when its tag (`v0.14`) is newer than its own version and an `.apk` is attached to it. The text of the release is shown in the app.
+The app offers the latest GitHub release when its tag (`v0.14`) is newer than its own version and an `.apk` is attached to it. It also looks at `latest.json` on the branch `app`, which has the same form (`tag_name`, `body`, `assets` with `name`, `size`, `digest`, `browser_download_url`). The text (`body`) is shown in the app.
 
 ## Known limits
 

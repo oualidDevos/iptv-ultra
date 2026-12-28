@@ -229,6 +229,8 @@ fun SettingsScreen(m: Model) {
     var newPin by remember { mutableStateOf(false) }
     var language by remember { mutableStateOf(false) }
     var managing by remember { mutableStateOf(false) }
+    var person by remember { mutableStateOf<Profile?>(null) }
+    var editing by remember { mutableStateOf(false) }
     var account by remember { mutableStateOf<Account?>(null) }
     LaunchedEffect(m.user.source?.id) { account = null; account = runCatching { m.account() }.getOrNull() }
     var removing by remember { mutableStateOf<Source?>(null) }
@@ -240,6 +242,7 @@ fun SettingsScreen(m: Model) {
     if (m.settingUpSubtitles) return SubtitleSetup(m)
     if (m.settingUpInfo) return InfoSetup(m)
     if (managing) return ManageGroups(m) { managing = false }
+    if (editing) return PersonPage(m, person) { editing = false }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Column(Modifier.widthIn(max = 720.dp).padding(16.dp, 18.dp, 16.dp, 32.dp), Arrangement.spacedBy(10.dp)) {
@@ -267,6 +270,8 @@ fun SettingsScreen(m: Model) {
                 }
             }
             Action(tr("Add a playlist"), Icons.Plus) { guarded { m.addingSource = true } }
+
+            PeopleSettings(m, { person = it; editing = true }, ::guarded)
 
             T(tr("Groups"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             T(tr("Hide the countries and categories you never watch, or lock them with your PIN."), color = Mute)
@@ -350,7 +355,7 @@ private fun UpdateSettings(m: Model) {
 }
 
 @Composable
-private fun Switch(title: String, text: String, on: Boolean, onChange: (Boolean) -> Unit) =
+internal fun Switch(title: String, text: String, on: Boolean, onChange: (Boolean) -> Unit) =
     Press({ onChange(!on) }, Modifier.fillMaxWidth().heightIn(min = 60.dp), base = Panel, active = on) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { T(title, bold = true); T(text, size = 14.sp, dim = true) }

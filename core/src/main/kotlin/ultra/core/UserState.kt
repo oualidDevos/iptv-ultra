@@ -23,6 +23,11 @@ data class UserState(
     val finished: Set<String> = emptySet(),
     /** Films and series that were really watched, the newest first. Suggestions come from these. */
     val history: List<String> = emptyList(),
+    /** The people who use the app, when there are several. The fields above are those of [profile]. */
+    val profiles: List<Profile> = emptyList(),
+    val profile: String = "",
+    /** Asks who is watching when the app opens. */
+    val askWho: Boolean = true,
     val suggestions: Boolean = true,
     /** Keeps the last while of a channel, to pause and rewind it. */
     val rewindLive: Boolean = true,
@@ -127,17 +132,12 @@ data class UserState(
 
     fun without(sourceId: String): UserState {
         val p = "$sourceId/"
-        return copy(
+        return forEveryone { it.without(sourceId) }.copy(
             sources = sources.filterNot { it.id == sourceId },
             currentSource = if (currentSource == sourceId) "" else currentSource,
-            favorites = favorites.filterNot { it.startsWith(p) }.toSet(),
             reminders = reminders.filterNot { it.source == sourceId },
             plans = plans.filterNot { it.source == sourceId },
             subtitleDelays = subtitleDelays.filterKeys { !it.startsWith(p) },
-            recent = recent.filterNot { it.startsWith(p) },
-            positions = positions.filterKeys { !it.startsWith(p) },
-            finished = finished.filterNot { it.startsWith(p) }.toSet(),
-            history = history.filterNot { it.startsWith(p) },
             lockedGroups = lockedGroups.filterNot { it.startsWith(p) }.toSet(),
             hiddenGroups = hiddenGroups.filterNot { it.startsWith(p) }.toSet(),
         )

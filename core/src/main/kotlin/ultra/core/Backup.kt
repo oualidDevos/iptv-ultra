@@ -24,7 +24,7 @@ class Merged(val state: UserState, val added: Map<String, String>)
 
 /**
  * Adds what a backup has and keeps what is here already. Settings such as the language are only taken when nothing was set up yet.
- * [newId] makes the id of a playlist whose own is taken.
+ * [newId] makes the id of a playlist or a person whose own is taken.
  */
 fun UserState.plus(b: Backup, newId: () -> String): Merged {
     val other = b.state
@@ -41,24 +41,16 @@ fun UserState.plus(b: Backup, newId: () -> String): Merged {
     }
     fun moved(key: String) = ids[key.substringBefore('/')]?.let { "$it/${key.substringAfter('/')}" }
     fun Collection<String>.moved() = mapNotNull(::moved)
-    val positions = (positions.entries.map { it.key to it.value } + other.positions.mapNotNull { (k, v) -> moved(k)?.let { it to v } })
-        .sortedBy { it.second.seen }.takeLast(200).toMap()
     // Locks mean nothing without their PIN, so they come along only where there is none.
     val pin = !hasPin && other.hasPin
     val base = if (!fresh) this else copy(
         keepPlayingInBackground = other.keepPlayingInBackground, sortLive = other.sortLive, sortMovies = other.sortMovies, sortSeries = other.sortSeries,
-        suggestions = other.suggestions, rewindLive = other.rewindLive, matchRate = other.matchRate, sameVolume = other.sameVolume, subtitleSize = other.subtitleSize, subtitleBox = other.subtitleBox, startWithLastChannel = other.startWithLastChannel, updates = other.updates, language = other.language,
+        suggestions = other.suggestions, rewindLive = other.rewindLive, matchRate = other.matchRate, sameVolume = other.sameVolume, subtitleSize = other.subtitleSize, subtitleBox = other.subtitleBox, startWithLastChannel = other.startWithLastChannel, updates = other.updates, askWho = other.askWho, language = other.language,
         subtitleLanguage = other.subtitleLanguage, audioLanguage = other.audioLanguage, searchLanguage = other.searchLanguage,
         currentSource = ids[other.currentSource].orEmpty(),
     )
-    return Merged(base.copy(
+    return Merged(base.plusPeople(other, newId, ::moved).copy(
         sources = all,
-        favorites = favorites + other.favorites.moved(),
-        recent = (recent + other.recent.moved()).distinct().take(60),
-        positions = positions,
-        history = (history + other.history.moved()).distinct().take(60),
-        // Something finished on one device may have been started again on the other.
-        finished = (finished + other.finished.moved()) - positions.keys,
         hiddenGroups = hiddenGroups + other.hiddenGroups.moved(),
         lockedGroups = if (pin) other.lockedGroups.moved().toSet() else lockedGroups,
         pinHash = if (pin) other.pinHash else pinHash, pinSalt = if (pin) other.pinSalt else pinSalt,
