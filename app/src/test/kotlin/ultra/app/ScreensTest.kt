@@ -388,6 +388,49 @@ class ScreensTest {
         rule.onNodeWithText("Sport Un").assertExists()
     }
 
+    private fun updating(tv: Boolean): Model {
+        val apk = ByteArray(300_000) { it.toByte() }
+        val sum = java.security.MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }
+        val app = RuntimeEnvironment.getApplication() as UltraApp
+        val m = start(tv)
+        app.store.ask = Ask { _, url, _, _ ->
+            assertEquals("https://api.github.com/repos/oualidDevos/iptv-ultra/releases/latest", url)
+            Answer(200, """{"tag_name":"v99.1","body":"Profiles: everyone gets their own favorites.\r\nFixes for the guide.","assets":[{"name":"a.apk","size":${apk.size},"digest":"sha256:$sum","browser_download_url":"https://localhost:1/a.apk"}]}""")
+        }
+        rule.runOnIdle { m.go(Tab.HOME); m.lookForUpdate() }
+        wait { m.update != null }
+        return m
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun offersANewVersion() {
+        val m = updating(false); shot("phone-update-home")
+        rule.onNodeWithText("Version 99.1 is ready").performClick(); shot("phone-update")
+        // Nothing answers at that address.
+        rule.onNodeWithText("Update").performClick(); wait { m.updateProblem.isNotEmpty() && m.updatePart == null }; assertNull(m.updateFile)
+        rule.onNodeWithText("Not now").performClick(); rule.onNodeWithText("Version 99.1 is ready").assertDoesNotExist()
+        rule.runOnIdle { m.go(Tab.SETTINGS) }; rule.onNodeWithText("Update to 99.1").performScrollTo(); shot("phone-update-settings")
+        rule.onNodeWithText("Update to 99.1").performClick(); rule.onNodeWithText("Version 99.1 is ready").assertExists()
+        // The download itself, and what is done with a damaged one.
+        val apk = ByteArray(300_000) { it.toByte() }
+        val server = LocalServer { r, reply -> reply.send(200, if (r.path == "/bad") apk.copyOf(1000) else apk, emptyMap()) }
+        val store = (RuntimeEnvironment.getApplication() as UltraApp).store
+        val r = m.update!!.copy(url = "http://localhost:${server.port}/bad")
+        assertFailsWith<java.io.IOException> { store.fetch(r) {} }
+        val file = store.fetch(r.copy(url = "http://localhost:${server.port}/good")) {}
+        assertContentEquals(apk, file.readBytes())
+        assertEquals(file, store.fetch(r) {}) // is not fetched again
+        store.install(file)
+        val i = org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
+        assertEquals("application/vnd.android.package-archive", i.type); assertEquals("content", i.data?.scheme)
+        server.stop()
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvOffersANewVersion() {
+        val m = updating(true); shot("tv-update-home")
+        rule.runOnIdle { m.openUpdate = true }
+        rule.waitUntil(5000) { rule.onAllNodes(isFocused() and hasText("Update")).fetchSemanticsNodes().isNotEmpty() }; shot("tv-update")
+    }
+
     /** Uses nothing but the remote's keys. */
     @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvRemote() {
         val m = start(true)

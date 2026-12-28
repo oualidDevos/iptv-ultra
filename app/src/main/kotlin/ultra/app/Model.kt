@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -290,6 +291,59 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
             useSource(r.source)
             watch(r.item, live)
         }
+    }
+
+    // New versions of the app
+
+    /** The newest version, when it is newer than this one. */
+    var update by mutableStateOf<Release?>(null); private set
+    var openUpdate by mutableStateOf(false)
+    /** The part of it that was downloaded, or null when no download is going on. */
+    var updatePart by mutableStateOf<Float?>(null); private set
+    var updateFile by mutableStateOf<java.io.File?>(null); private set
+    var updateProblem by mutableStateOf(""); private set
+    private var fetching: Job? = null
+    private var lookedAt = 0L
+
+    /** Called whenever the app comes on screen; looks a few times a day at most, and fails without a word. */
+    fun lookForUpdate() {
+        scope.launch {
+            while (!ready) delay(50)
+            if (user.updates && System.currentTimeMillis() - lookedAt > 6 * Store.HOUR) runCatching { findUpdate() }
+        }
+    }
+
+    /** Whether there is a newer version. */
+    suspend fun findUpdate(): Boolean {
+        val r = withContext(Dispatchers.IO) { store.release() }
+        lookedAt = System.currentTimeMillis()
+        if (r?.isNewerThan(VERSION) != true) { update = null; withContext(Dispatchers.IO) { store.clearUpdates() }; return false }
+        if (r != update) { stopUpdate(); updateFile = null; update = r }
+        return true
+    }
+
+    fun fetchUpdate() {
+        val r = update ?: return
+        if (fetching?.isActive == true) return
+        updateProblem = ""; updatePart = 0f
+        fetching = scope.launch {
+            try {
+                val job = coroutineContext[Job]
+                updateFile = withContext(Dispatchers.IO) { store.fetch(r) { p -> job?.ensureActive(); if (p - (updatePart ?: 0f) > 0.01f) updatePart = p } }
+                if (openUpdate) installUpdate()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { updateProblem = explain(e) }
+            finally { updatePart = null }
+        }
+    }
+    fun stopUpdate() { fetching?.cancel(); updateProblem = "" }
+
+    /** Android closes the app to replace it, so not during a recording. */
+    fun installUpdate() {
+        val f = updateFile ?: return
+        if (recorder.busy.isNotEmpty()) return
+        updateProblem = ""
+        try { store.install(f) } catch (e: Exception) { updateProblem = explain(e) }
     }
 
     // Moving to another device

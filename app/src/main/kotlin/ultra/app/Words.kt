@@ -22,6 +22,23 @@ object Words {
 
     /** English to French and Arabic. */
     internal val all: Map<String, Pair<String, String>> = mapOf(
+        "The new version did not arrive in one piece. Try again." to ("La nouvelle version n'est pas arrivée entière. Réessayez." to "لم تصل النسخة الجديدة كاملة. حاول مرة أخرى."),
+        "This device does not let apps install a new version." to ("Cet appareil ne permet pas aux applications d'installer une nouvelle version." to "لا يسمح هذا الجهاز للتطبيقات بتثبيت نسخة جديدة."),
+        "Version %s is ready" to ("La version %s est prête" to "النسخة %s جاهزة"),
+        "See what is new and install it" to ("Voir les nouveautés et l'installer" to "اطّلع على الجديد وثبّتها"),
+        "A recording is running, and updating would stop it. Come back when it has ended." to ("Un enregistrement est en cours, et la mise à jour l'arrêterait. Revenez quand il sera terminé." to "هناك تسجيل جارٍ، والتحديث سيوقفه. عُد عند انتهائه."),
+        "Downloading, %s%%" to ("Téléchargement, %s%%" to "جارٍ التنزيل، %s%%"),
+        "Your playlists, favorites and settings stay. Android asks you to confirm, and the first time also to allow installing from Iptv Ultra." to ("Vos playlists, favoris et réglages sont conservés. Android vous demande de confirmer et, la première fois, d'autoriser l'installation depuis Iptv Ultra." to "تبقى قوائمك ومفضلتك وإعداداتك. سيطلب منك أندرويد التأكيد، وفي المرة الأولى السماح بالتثبيت من Iptv Ultra."),
+        "Update" to ("Mettre à jour" to "تحديث"),
+        "Install" to ("Installer" to "تثبيت"),
+        "Not now" to ("Pas maintenant" to "ليس الآن"),
+        "New versions" to ("Nouvelles versions" to "النسخ الجديدة"),
+        "Look for new versions" to ("Chercher les nouvelles versions" to "البحث عن نسخ جديدة"),
+        "Shows one on the Home screen when it is out" to ("L'accueil vous prévient dès qu'une version sort" to "تظهر في الشاشة الرئيسية عند صدورها"),
+        "Update to %s" to ("Passer à la version %s" to "التحديث إلى %s"),
+        "Looking" to ("Recherche" to "جارٍ البحث"),
+        "Look now" to ("Chercher maintenant" to "ابحث الآن"),
+        "You have the newest version." to ("Vous avez la dernière version." to "لديك أحدث نسخة."),
         "Live" to ("Direct" to "مباشر"),
         "Record" to ("Enregistrer" to "تسجيل"),
         "Recording" to ("Enregistrement en cours" to "جارٍ التسجيل"),

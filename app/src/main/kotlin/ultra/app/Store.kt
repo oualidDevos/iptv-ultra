@@ -1,6 +1,7 @@
 package ultra.app
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.util.AtomicFile
 import java.io.File
@@ -21,7 +22,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import ultra.core.*
 
-const val VERSION = "0.13"
+const val VERSION = "0.14"
+/** Where new versions are published. */
+private const val RELEASES = "https://api.github.com/repos/oualidDevos/iptv-ultra/releases/latest"
 const val USER_AGENT = "IptvUltra/$VERSION (Android) ExoPlayer"
 
 class HttpException(val code: Int) : IOException("HTTP $code")
@@ -146,6 +149,50 @@ class Store(private val context: Context) {
             if (r.code == 404) throw IOException(tr("The TV shows another code now. Scan it again."))
             if (!r.isSuccessful) throw HttpException(r.code)
         }
+    }
+
+    // New versions of the app
+
+    private val updates = File(context.cacheDir, "update")
+
+    /** The newest version, or null when none is published. */
+    fun release(): Release? {
+        val a = ask.send("GET", RELEASES, mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "IptvUltra"), null)
+        return when (a.code) { 200 -> Release.read(a.body); 404 -> null; else -> throw HttpException(a.code) }
+    }
+
+    /** Downloads a version, unless that was done before. [progress] gets the part that is there, and may throw to stop it. */
+    fun fetch(r: Release, progress: (Float) -> Unit): File {
+        val done = File(updates, "iptv-ultra-${r.sha256}.apk")
+        if (done.isFile && sha256(done) == r.sha256) return done
+        clearUpdates()
+        updates.mkdirs()
+        if (updates.usableSpace < r.size * 2) throw IOException(tr("The device is full."))
+        val part = File(updates, "part")
+        open(r.url) { i ->
+            part.outputStream().use { o ->
+                val b = ByteArray(1 shl 16)
+                var all = 0L
+                while (true) { val n = i.read(b); if (n < 0) break; o.write(b, 0, n); all += n; progress(if (r.size > 0) (all.toFloat() / r.size).coerceAtMost(1f) else 0f) }
+            }
+        }
+        if (sha256(part) != r.sha256 || !part.renameTo(done)) { part.delete(); throw IOException(tr("The new version did not arrive in one piece. Try again.")) }
+        return done
+    }
+    fun clearUpdates() { updates.deleteRecursively() }
+
+    private fun sha256(f: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Hands a new version to Android, which asks the person, checks that it comes from the same maker, and installs it. */
+    fun install(apk: File) {
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: android.content.ActivityNotFoundException) { throw IOException(tr("This device does not let apps install a new version.")) }
     }
 
     /** For an Xtream account this is the channels only; [fetchVod] adds the rest, which can take long. */

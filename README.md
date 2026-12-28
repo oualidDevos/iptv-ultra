@@ -19,6 +19,7 @@ A personal IPTV player for Android phones and Android TV, in one app. It is a pl
 - Suggestions from what was watched, worked out on the device (`Taste.kt`), and "More like this" on each page
 - Pausing and rewinding live channels (`Tape.kt`), the same loudness on every channel, and a TV's refresh rate matched to the video
 - A Home screen, and descriptions, posters, cast, trailers and suggestions from TMDB with your own free key (`Tmdb.kt`)
+- New versions from this repository's releases, installed from inside the app (`Release.kt`)
 - Recording live channels, now or planned from the guide (`Recorder.kt`, `Recording.kt`)
 - Watched marks on movies and episodes
 - Copying everything from the phone to the TV by QR code, and a backup file
@@ -46,6 +47,8 @@ Needs JDK 17 or later and the Android SDK.
 The screen tests save pictures of each screen to `app/build/screens`.
 
 A release build is signed when `signing.properties` exists in the project root, with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. That file and the key stay out of git. An update only installs over the app when it is signed with the same key.
+
+The app offers the latest GitHub release when its tag (`v0.14`) is newer than its own version and an `.apk` is attached to it. The text of the release is shown in the app.
 
 ## Known limits
 

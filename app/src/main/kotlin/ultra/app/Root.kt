@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import ultra.core.Release
 import ultra.core.Reminder
 
 private val icons = mapOf(
@@ -60,6 +61,7 @@ fun Root(m: Model, pip: (() -> Unit)?) = CompositionLocalProvider(LocalLayoutDir
     if (!m.full) Notice(m, Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 24.dp else 84.dp))
     m.copyTo?.let { CopyDialog(m, it) }
     m.due?.let { if (!m.pip) DueDialog(m, it) }
+    if (m.openUpdate) m.update?.let { UpdateDialog(m, it) }
 } }
 
 @Composable
@@ -88,6 +90,32 @@ private fun LeaveDialog(m: Model, go: () -> Unit) = Dialog({ m.leaving = null })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Action(tr("Keep recording"), modifier = Modifier.focusRequester(stay), main = true) { m.leaving = null }
             Action(tr("Stop and watch")) { m.leaving = null; go() }
+        }
+    }
+}
+
+@Composable
+private fun UpdateDialog(m: Model, r: Release) = Dialog({ m.openUpdate = false }) {
+    val first = remember { FocusRequester() }
+    val part = m.updatePart
+    val recording = m.recorder.busy.isNotEmpty()
+    LaunchedEffect(part == null, recording) { runCatching { first.requestFocus() } }
+    Column(Modifier.widthIn(max = 460.dp).background(Panel, Round).padding(22.dp), Arrangement.spacedBy(12.dp)) {
+        T(tr("Version %s is ready", r.version), size = 22.sp, bold = true)
+        if (r.notes.isNotBlank()) T(r.notes, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
+        when {
+            recording -> T(tr("A recording is running, and updating would stop it. Come back when it has ended."), color = Mute)
+            part != null -> { T(tr("Downloading, %s%%", (part * 100).toInt()), color = Mute); Progress(part) }
+            m.updateProblem.isNotBlank() -> T(m.updateProblem, color = Bars[0])
+            else -> T(tr("Your playlists, favorites and settings stay. Android asks you to confirm, and the first time also to allow installing from Iptv Ultra."), color = Mute)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (part != null) Action(tr("Cancel"), modifier = Modifier.focusRequester(first)) { m.stopUpdate() }
+            else if (recording) Action(tr("Close"), modifier = Modifier.focusRequester(first)) { m.openUpdate = false }
+            else {
+                Action(if (m.updateFile == null) tr("Update") else tr("Install"), Icons.Download, Modifier.focusRequester(first), main = true) { if (m.updateFile == null) m.fetchUpdate() else m.installUpdate() }
+                Action(tr("Not now")) { m.openUpdate = false; m.change { it.copy(skippedUpdate = r.version) } }
+            }
         }
     }
 }

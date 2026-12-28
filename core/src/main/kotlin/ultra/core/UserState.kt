@@ -41,6 +41,10 @@ data class UserState(
     /** 0 small, 1 normal, 2 large */
     val subtitleSize: Int = 1,
     val startWithLastChannel: Boolean = false,
+    /** Looks for new versions of the app. */
+    val updates: Boolean = true,
+    /** The version that is not to be shown on the Home screen again. */
+    val skippedUpdate: String = "",
     /** "fr", "ar" or "en", or empty to follow the device. */
     val language: String = "",
     val reminders: List<Reminder> = emptyList(),

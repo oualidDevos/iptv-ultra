@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,9 +43,21 @@ fun HomeScreen(m: Model, wide: Boolean) {
         val filmPicks = chosen(m.filmPicks, films) { it.id }
         val seriesPicks = chosen(m.seriesPicks, series) { it.id }
 
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(10.dp, if (wide) 14.dp else 4.dp, 10.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val fresh = m.update?.takeIf { it.version != m.user.skippedUpdate }
+        val list = rememberLazyListState()
+        // It appears above what is on screen, where a list would not show it.
+        LaunchedEffect(fresh) { if (fresh != null && list.firstVisibleItemIndex <= 1) list.scrollToItem(0) }
+        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(10.dp, if (wide) 14.dp else 4.dp, 10.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             fun films(key: String, title: String, l: List<Item>) = row(key, title, l) { f -> Film(m, f, l) }
             fun series(key: String, title: String, l: List<Series>) = row(key, title, l) { s -> Show(m, s) }
+            fresh?.let { r -> item("update") {
+                Press({ m.openUpdate = true }, Modifier.padding(horizontal = 4.dp).fillMaxWidth().heightIn(min = 56.dp), base = Raised) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Glyph(Icons.Download)
+                        Column(Modifier.weight(1f)) { T(tr("Version %s is ready", r.version), bold = true); T(tr("See what is new and install it"), size = 14.sp, dim = true) }
+                    }
+                }
+            } }
             if (films.isNotEmpty()) item("feature") { Feature(m, Modifier.focusRequester(first)) }
             row("going", tr("Continue watching"), going) { p ->
                 val s = m.seriesOf(p.item)

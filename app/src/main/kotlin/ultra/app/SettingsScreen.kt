@@ -320,11 +320,33 @@ fun SettingsScreen(m: Model) {
             if (LocalTv.current) Switch(tr("Match the screen to the video"), tr("Smoother movement. The screen may go black for a moment when it switches."), m.user.matchRate) { on -> m.change { it.copy(matchRate = on) } }
             Switch(tr("Suggestions"), tr("Movies and series picked from what you watch, worked out on this device"), m.user.suggestions) { on -> m.change { it.copy(suggestions = on) } }
             if (!LocalTv.current) Switch(tr("Keep playing in the background"), tr("Sound goes on when the screen is off"), m.user.keepPlayingInBackground) { on -> m.change { it.copy(keepPlayingInBackground = on) } }
+            T(tr("New versions"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
+            UpdateSettings(m)
             T(tr("Iptv Ultra %s. A player only: it comes with no channels.", VERSION), Modifier.padding(top = 18.dp), 14.sp, color = Mute)
         }
     }
     if (language) ChoiceDialog(tr("Language"), listOf(Choice(tr("Same as this device"), m.user.language.isEmpty()) { m.setLanguage("") }) + Words.names.map { (code, name) -> Choice(name, m.user.language == code) { m.setLanguage(code) } }) { language = false }
     if (newPin) PinDialog(tr("Choose a PIN"), tr("Four digits. If you forget it, you have to clear the app's data."), { newPin = false }) { m.setPin(it); newPin = false; true }
+}
+
+@Composable
+private fun UpdateSettings(m: Model) {
+    val scope = rememberCoroutineScope()
+    var said by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    Switch(tr("Look for new versions"), tr("Shows one on the Home screen when it is out"), m.user.updates) { on -> m.change { it.copy(updates = on) } }
+    if (said.isNotBlank()) T(said, color = Mute)
+    val r = m.update
+    if (r != null) Action(tr("Update to %s", r.version), Icons.Download, main = true) { m.openUpdate = true }
+    else Action(if (busy) tr("Looking") else tr("Look now"), Icons.Refresh, enabled = !busy) {
+        busy = true; said = ""
+        scope.launch {
+            try { if (m.findUpdate()) m.openUpdate = true else said = tr("You have the newest version.") }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { said = explain(e) }
+            finally { busy = false }
+        }
+    }
 }
 
 @Composable

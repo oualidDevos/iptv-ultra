@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         (application as UltraApp).visible = true
+        model.lookForUpdate()
         // Being connected is what lets the service show media controls and keep playing after the app is left.
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
     }
