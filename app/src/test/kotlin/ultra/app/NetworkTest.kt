@@ -11,6 +11,7 @@ import ultra.core.SourceType
 class NetworkTest {
     private fun get(url: String, headers: Map<String, String> = emptyMap(), post: String? = null): Triple<Int, String, HttpURLConnection> {
         val c = URL(url).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection
+        c.connectTimeout = 10_000; c.readTimeout = 10_000
         headers.forEach(c::setRequestProperty)
         if (post != null) { c.doOutput = true; c.outputStream.use { it.write(post.toByteArray()) } }
         return Triple(c.responseCode, (if (c.responseCode < 400) c.inputStream else c.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty(), c)

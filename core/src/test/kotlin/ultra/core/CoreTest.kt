@@ -187,6 +187,14 @@ class CoreTest {
         assertNull(Xtream.fromLink("http://h/list.m3u"))
     }
 
+    @Test fun findsNamesAndWhatToContinue() {
+        assertEquals(listOf("A Winter in Fès", "أفلام"), listOf("A Winter in Fès", "أفلام", "Low Tide").let { l -> l.found("FES winter") { it } + l.found("افلام") { it } })
+        fun ep(n: Int) = Item("e$n", "E$n", "u", Kind.EPISODE, seriesId = "s1")
+        val s = UserState(listOf(Source("s", "S", SourceType.TEST))).remember(Item("f", "F", "u", Kind.MOVIE), 50_000, 100_000, 1).remember(ep(2), 50_000, 100_000, 3).remember(ep(1), 50_000, 100_000, 2)
+        assertEquals(listOf("f"), s.filmsToContinue().map { it.item.id })
+        assertEquals(listOf("e2"), s.episodesToContinue().map { it.item.id })
+    }
+
     @Test fun remembersPlaybackAndPin() {
         val film = Item("f", "F", "u", Kind.MOVIE)
         var s = UserState(sources = listOf(Source("s", "S", SourceType.TEST)))

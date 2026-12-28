@@ -41,6 +41,13 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
 
     var tab by mutableStateOf(Tab.LIVE)
     var group by mutableStateOf(ALL)
+    /** What is typed to narrow down the categories and the list on screen, or null while that is closed. */
+    var filter by mutableStateOf<String?>(null)
+    /** Set when the filter was just opened and should get the focus. */
+    var filterOpened = false
+    /** Keeps lists from taking the focus away from the text field. */
+    var typingFilter = false
+    fun openFilter() { filterOpened = true; filter = "" }
     var full by mutableStateOf(false)
     var pip by mutableStateOf(false)
     var openSeries by mutableStateOf<Series?>(null)
@@ -108,7 +115,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         scope.launch { while (true) { delay(20_000); now = System.currentTimeMillis() } }
     }
 
-    fun go(t: Tab) { settingUpSubtitles = false; openDownloads = false; openArchive = null; openFilm = null; openSeries = null; tab = t }
+    fun go(t: Tab) { filter = null; settingUpSubtitles = false; openDownloads = false; openArchive = null; openFilm = null; openSeries = null; tab = t }
 
     fun allowed(i: Item) = unlocked || !user.isLocked(i.group)
 
@@ -228,7 +235,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
             zapList.any { it.id == item.id } -> Unit
             item.kind == Kind.MOVIE -> zapList = films.filter { it.group == item.group }
             item.kind == Kind.EPISODE -> {
-                // Resumed from tr("Continue watching"): look up its neighbours meanwhile.
+                // Resumed from "Continue watching": look up its neighbours meanwhile.
                 zapList = emptyList()
                 library.series.firstOrNull { it.id == item.seriesId }?.let { s ->
                     scope.launch { runCatching { episodes(s) }.getOrNull()?.let { l -> if (playback.item?.id == item.id) zapList = l.second.map { it.item } } }

@@ -14,6 +14,7 @@ A personal IPTV player for Android phones and Android TV, in one app. It is a pl
 - Catch-up: past programmes, where the provider keeps them
 - Hiding groups, favorites and sorting for channels, movies and series
 - Subtitle files (SRT, VTT, ASS) from the device, with timing, and a remembered subtitle and sound language
+- Search inside a category, or for a category by name
 - Subtitle search on opensubtitles.com, with your own key
 - Downloads of movies and episodes, Chromecast, programme reminders
 - On a TV, adding a playlist from a phone by QR code

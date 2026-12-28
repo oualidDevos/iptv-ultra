@@ -69,7 +69,7 @@ class Store(private val context: Context) {
     }
 
     private fun openSubtitles(u: UserState, signedIn: Boolean): OpenSubtitles {
-        fun client(s: Session?) = OpenSubtitles(u.subtitleKey, "IptvUltra v0.7", s, ask)
+        fun client(s: Session?) = OpenSubtitles(u.subtitleKey, "IptvUltra v0.8", s, ask)
         if (!signedIn || u.subtitleUser.isBlank()) return client(null)
         val who = "${u.subtitleKey}/${u.subtitleUser}/${u.subtitlePassword}"
         val s = session?.takeIf { it.first == who }?.second ?: client(null).login(u.subtitleUser, u.subtitlePassword).also { session = who to it }

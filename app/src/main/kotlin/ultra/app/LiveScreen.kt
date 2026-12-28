@@ -1,5 +1,6 @@
 package ultra.app
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -18,11 +19,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -32,9 +35,13 @@ import ultra.core.*
 @Composable
 fun LiveScreen(m: Model, wide: Boolean) {
     val list = m.channels(m.group)
+    val query = typed(m)
     if (wide) Row(Modifier.fillMaxSize()) {
-        GroupList(m, Modifier.width(176.dp).fillMaxHeight())
-        ChannelList(m, list, Modifier.weight(1f).fillMaxHeight())
+        GroupList(m, query, Modifier.width(176.dp).fillMaxHeight())
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            FilterField(m, m.group, tr("Search categories and channels"))
+            ChannelList(m, list, query, Modifier.weight(1f))
+        }
         Column(Modifier.weight(1.15f).fillMaxHeight().padding(end = 20.dp, top = 16.dp), Arrangement.spacedBy(14.dp)) {
             Stage(m, list); StageInfo(m)
         }
@@ -42,7 +49,7 @@ fun LiveScreen(m: Model, wide: Boolean) {
         Stage(m, list)
         StageInfo(m, Modifier.padding(16.dp, 12.dp, 16.dp, 2.dp))
         GroupChips(m, listOf(ALL, FAVORITES, RECENT) + m.groups, m.group, m.user.sortLive, { by -> m.change { it.copy(sortLive = by) } }) { m.group = it }
-        ChannelList(m, list, Modifier.weight(1f))
+        ChannelList(m, list, query, Modifier.weight(1f))
     }
 }
 
@@ -91,9 +98,52 @@ private fun StageInfo(m: Model, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun GroupList(m: Model, modifier: Modifier) = LazyColumn(modifier.focusRestorer(), contentPadding = PaddingValues(8.dp, 16.dp)) {
-    items(listOf(ALL, FAVORITES, RECENT) + m.groups) { g -> GroupItem(m, g, m.group == g, Modifier.fillMaxWidth()) { m.group = g } }
+private fun GroupList(m: Model, query: String, modifier: Modifier) = LazyColumn(modifier.focusRestorer(), contentPadding = PaddingValues(8.dp, 16.dp)) {
+    item {
+        Press({ m.openFilter() }, Modifier.fillMaxWidth().heightIn(min = 46.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Glyph(Icons.Search, 18.dp); T(tr("Search in categories"), lines = 2) }
+        }
+    }
+    items(narrowed(listOf(ALL, FAVORITES, RECENT) + m.groups, m.group, query)) { g -> GroupItem(m, g, m.group == g, Modifier.fillMaxWidth()) { m.group = g; m.pickedGroup(g) } }
 }
+
+private fun built(g: String) = g == ALL || g == FAVORITES || g == RECENT
+
+/** The categories to offer while [query] is typed. The chosen one and the app's own ones always stay. */
+private fun narrowed(groups: List<String>, selected: String, query: String): List<String> {
+    if (query.isBlank()) return groups
+    val hit = finder(query)
+    return groups.filter { built(it) || it == selected || hit(it) }
+}
+
+/** A category that was found by its name is then shown whole, ready to be searched itself. */
+private fun Model.pickedGroup(g: String) { if (!built(g) && filter != null) filter = "" }
+
+/** What is typed in the filter, a moment later, so that long lists aren't searched for every letter. */
+@Composable
+fun typed(m: Model): String {
+    val now = m.filter.orEmpty().trim()
+    var settled by remember { mutableStateOf(now) }
+    LaunchedEffect(now) { if (now.isNotEmpty()) delay(150); settled = now }
+    return if (now.isEmpty()) "" else settled
+}
+
+@Composable
+private fun FilterField(m: Model, group: String, label: String) {
+    val text = m.filter ?: return
+    val focus = remember { FocusRequester() }
+    BackHandler { m.filter = null }
+    LaunchedEffect(Unit) { if (m.filterOpened) { m.filterOpened = false; delay(80); runCatching { focus.requestFocus() } } }
+    DisposableEffect(Unit) { onDispose { m.typingFilter = false } }
+    Row(Modifier.padding(12.dp, 10.dp, 6.dp, 4.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
+        Field(text, { m.filter = it }, if (built(group)) label else tr("Search in %s", group), Modifier.weight(1f).focusRequester(focus).onFocusChanged { m.typingFilter = it.hasFocus }, ime = ImeAction.Search)
+        IconPress(Icons.Close, tr("Close the search"), size = 50.dp) { m.filter = null }
+    }
+}
+
+@Composable
+fun NothingFound(query: String, modifier: Modifier = Modifier) =
+    Empty(tr("Nothing found"), tr("Nothing here matches %s.", query), modifier)
 
 @Composable
 private fun GroupItem(m: Model, g: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -101,18 +151,24 @@ private fun GroupItem(m: Model, g: String, active: Boolean, modifier: Modifier =
     Press({ if (locked) m.pinAsk = onClick else onClick() }, modifier.heightIn(min = 46.dp), base = if (active) Raised else Color.Transparent, active = active) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (locked) Glyph(Icons.Lock, 17.dp)
-            T(if (g == ALL || g == FAVORITES || g == RECENT) tr(g) else g, bold = active, lines = 2, color = if (active) LocalInk.current else LocalInk.current.copy(alpha = 0.8f))
+            T(if (built(g)) tr(g) else g, bold = active, lines = 2, color = if (active) LocalInk.current else LocalInk.current.copy(alpha = 0.8f))
         }
     }
 }
 
 @Composable
-fun GroupChips(m: Model, groups: List<String>, selected: String, sort: Sort, onSort: (Sort) -> Unit, onPick: (String) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
-    LazyRow(Modifier.weight(1f).focusRestorer(), contentPadding = PaddingValues(12.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        items(groups) { g -> GroupItem(m, g, g == selected) { onPick(g) } }
+fun GroupChips(m: Model, groups: List<String>, selected: String, sort: Sort, onSort: (Sort) -> Unit, onPick: (String) -> Unit) = Column {
+    val live = RECENT in groups
+    val query = typed(m)
+    FilterField(m, selected, if (live) tr("Search categories and channels") else tr("Search categories and titles"))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (m.filter == null) IconPress(Icons.Search, tr("Search in categories"), Modifier.padding(start = 6.dp)) { m.openFilter() }
+        LazyRow(Modifier.weight(1f).focusRestorer(), contentPadding = PaddingValues(12.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(narrowed(groups, selected, query)) { g -> GroupItem(m, g, g == selected) { onPick(g); m.pickedGroup(g) } }
+        }
+        if (!live) IconPress(Icons.Download, tr("Downloads")) { m.openDownloads = true }
+        SortButton(sort, onSort, live)
     }
-    if (RECENT !in groups) IconPress(Icons.Download, tr("Downloads")) { m.openDownloads = true }
-    SortButton(sort, onSort, live = RECENT in groups)
 }
 
 @Composable
@@ -124,7 +180,9 @@ private fun SortButton(sort: Sort, onSort: (Sort) -> Unit, live: Boolean) {
 }
 
 @Composable
-private fun ChannelList(m: Model, list: List<Item>, modifier: Modifier) {
+private fun ChannelList(m: Model, all: List<Item>, query: String, modifier: Modifier) {
+    val list = remember(all, query) { all.found(query, { if (m.group == ALL) it.group else "" }) { it.name } }
+    if (list.isEmpty() && all.isNotEmpty()) return NothingFound(query, modifier)
     if (list.isEmpty()) {
         when (m.group) {
             FAVORITES -> Empty(tr("No favorites yet"), tr("Hold a channel, or press the star while it plays, to keep it here."), modifier)
@@ -133,12 +191,12 @@ private fun ChannelList(m: Model, list: List<Item>, modifier: Modifier) {
         }
         return
     }
-    val state = remember(m.group) { androidx.compose.foundation.lazy.LazyListState((list.indexOfFirst { it.id == m.playback.item?.id } - 2).coerceAtLeast(0)) }
+    val state = remember(m.group, query) { androidx.compose.foundation.lazy.LazyListState((list.indexOfFirst { it.id == m.playback.item?.id } - 2).coerceAtLeast(0)) }
     val first = remember { FocusRequester() }
     val target = m.playback.item?.id?.takeIf { id -> list.any { it.id == id } } ?: list.first().id
-    if (LocalTv.current) LaunchedEffect(Unit) { delay(120); runCatching { first.requestFocus() } }
+    if (LocalTv.current) LaunchedEffect(Unit) { delay(120); if (!m.typingFilter && !m.filterOpened) runCatching { first.requestFocus() } }
     LazyColumn(modifier.focusRestorer(), state, contentPadding = PaddingValues(8.dp, 8.dp, 8.dp, 24.dp)) {
-        items(list, key = { it.id }) { c -> ChannelRow(m, c, if (c.id == target) Modifier.focusRequester(first) else Modifier) { m.open(c, list) } }
+        items(list, key = { it.id }) { c -> ChannelRow(m, c, if (c.id == target) Modifier.focusRequester(first) else Modifier) { m.open(c, all) } }
     }
 }
 
@@ -171,7 +229,9 @@ private val PerMinute = 4.dp
 @Composable
 fun GuideScreen(m: Model, wide: Boolean) {
     val start = remember(m.now / (30 * MINUTE)) { m.now / (30 * MINUTE) * (30 * MINUTE) - 30 * MINUTE }
-    val list = m.channels(m.group)
+    val all = m.channels(m.group)
+    val query = typed(m)
+    val list = remember(all, query) { all.found(query, { if (m.group == ALL) it.group else "" }) { it.name } }
     val scroll = rememberScrollState()
     var detail by remember { mutableStateOf<Pair<Item, Programme>?>(null) }
     val name = if (wide) 176.dp else 92.dp
@@ -185,7 +245,8 @@ fun GuideScreen(m: Model, wide: Boolean) {
                 if (m.busy.isBlank()) tr("No TV guide") else tr("One moment"),
                 if (m.busy.isBlank()) tr("This playlist did not come with a guide. You can give the address of an XMLTV guide when you add a playlist.") else m.busy,
             )
-        } else {
+        } else if (list.isEmpty() && all.isNotEmpty()) NothingFound(query)
+        else {
         val nowX = with(LocalDensity.current) { (PerMinute * ((m.now - start) / MINUTE).toInt()).toPx() }
         Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
             T(clock(m.now), Modifier.width(name).padding(start = 14.dp), bold = true)

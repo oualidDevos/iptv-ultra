@@ -185,6 +185,38 @@ class ScreensTest {
         rule.runOnIdle { m.full = false }
     }
 
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun searchesInCategories() {
+        val m = start(false)
+        rule.runOnIdle { m.show(m.user.remember(series[0].episodes[1].item, 40_000, 100_000, 2), m.library, guide, time) }
+        rule.onNodeWithText("Movies").performClick(); rule.onNodeWithContentDescription("Episode 2").assertDoesNotExist()
+        rule.onNodeWithText("Series").performClick(); rule.onNodeWithText("Continue watching").assertExists(); shot("phone-series-list")
+        rule.onAllNodesWithContentDescription("Harbour Lights").onFirst().performClick()
+        rule.runOnIdle { assertEquals("e1", m.playback.item?.id); m.full = false; m.go(Tab.FILMS) }
+        rule.onNodeWithContentDescription("Search in categories").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("fes"); rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithContentDescription("A Winter in Fès").assertExists(); rule.onNodeWithContentDescription("Low Tide").assertDoesNotExist(); shot("phone-filter")
+        rule.runOnIdle { m.go(Tab.LIVE) }
+        rule.onNodeWithContentDescription("Search in categories").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("fam"); rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("News").assertDoesNotExist(); rule.onNodeWithText("Canal Cuisine").assertExists(); shot("phone-filter-category")
+        rule.onNodeWithText("Family").performClick()
+        rule.runOnIdle { assertEquals("Family", m.group); assertEquals("", m.filter) }
+        rule.onNodeWithText("Canal Cuisine").assertExists()
+        rule.onNode(hasSetTextAction()).performTextInput("docu"); rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Nothing found").assertExists()
+        rule.onNodeWithContentDescription("Close the search").performClick(); rule.onNodeWithText("Canal Cuisine").assertExists()
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvSearchesInCategories() {
+        val m = start(true)
+        rule.onNodeWithText("Search in categories").performClick(); rule.mainClock.advanceTimeBy(300)
+        rule.onNode(hasSetTextAction()).assertIsFocused().performTextInput("zzz"); rule.mainClock.advanceTimeBy(500)
+        rule.onNodeWithText("Nothing found").assertExists()
+        rule.onNode(hasSetTextAction()).performTextReplacement("s"); rule.mainClock.advanceTimeBy(500)
+        rule.onNode(hasSetTextAction()).assertIsFocused(); shot("tv-filter")
+        rule.runOnIdle { m.go(Tab.SERIES) }; shot("tv-series-list")
+    }
+
     @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvWelcome() { start(true, empty = true); shot("tv-welcome") }
 
     @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun phoneWelcome() { start(false, empty = true); shot("phone-welcome") }

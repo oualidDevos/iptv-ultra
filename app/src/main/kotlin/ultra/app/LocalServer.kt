@@ -9,6 +9,7 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 class Request(val method: String, val path: String, val query: String, val headers: Map<String, String>, val body: String)
 
@@ -40,7 +41,8 @@ class LocalServer(port: Int = 0, private val handle: (Request, Reply) -> Unit) {
         workers.execute {
             while (!socket.isClosed) {
                 val client = try { socket.accept() } catch (e: IOException) { break }
-                workers.execute { try { client.use(::serve) } catch (e: IOException) { /* the other side left */ } }
+                try { workers.execute { try { client.use(::serve) } catch (e: IOException) { /* the other side left */ } } }
+                catch (e: RejectedExecutionException) { runCatching { client.close() } } // came in just as the server stopped
             }
         }
     }

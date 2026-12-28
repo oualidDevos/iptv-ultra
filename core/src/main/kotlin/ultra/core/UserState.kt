@@ -70,6 +70,9 @@ data class UserState(
 
     fun position(id: String) = positions[key(id)]
     fun continueWatching() = positions.filterKeys { it.startsWith("${source?.id}/") }.values.sortedByDescending { it.seen }
+    fun filmsToContinue() = continueWatching().filter { it.item.kind != Kind.EPISODE }
+    /** One episode per series: the one watched last. */
+    fun episodesToContinue() = continueWatching().filter { it.item.kind == Kind.EPISODE }.distinctBy { it.item.seriesId.ifBlank { it.item.id } }
 
     fun withPin(pin: String, salt: String) = copy(pinHash = hash(pin, salt), pinSalt = salt)
     fun withoutPin() = copy(pinHash = "", pinSalt = "", lockedGroups = emptySet())

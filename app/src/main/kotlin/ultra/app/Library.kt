@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -29,7 +30,7 @@ import kotlinx.coroutines.delay
 import ultra.core.*
 
 @Composable
-private fun Poster(name: String, art: String, modifier: Modifier = Modifier, part: Float? = null, favorite: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) =
+private fun Poster(name: String, art: String, modifier: Modifier = Modifier, part: Float? = null, favorite: Boolean = false, onLong: (() -> Unit)? = null, under: String = "", onClick: () -> Unit) =
     Press(onClick, modifier, onLong = onLong, pad = PaddingValues(5.dp), label = name) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
@@ -37,9 +38,18 @@ private fun Poster(name: String, art: String, modifier: Modifier = Modifier, par
                 if (favorite) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).background(Dark, Round).padding(5.dp)) { Glyph(Icons.StarOn, 16.dp, Ink) }
             }
             if (part != null) Progress(part)
-            T(name, size = 15.sp, lines = 2, modifier = Modifier.heightIn(min = 38.dp))
+            T(name, size = 15.sp, lines = if (under.isEmpty()) 2 else 1, modifier = if (under.isEmpty()) Modifier.heightIn(min = 38.dp) else Modifier)
+            if (under.isNotEmpty()) T(under, size = 13.sp, dim = true, lines = 2)
         }
     }
+
+/** The row of things to go on with, above the heading of the whole list. */
+@Composable
+private fun Continue(next: String, posters: LazyListScope.() -> Unit) = Column {
+    T(tr("Continue watching"), Modifier.padding(6.dp, 8.dp), 19.sp, bold = true)
+    LazyRow(content = posters)
+    T(next, Modifier.padding(6.dp, 14.dp, 6.dp, 8.dp), 19.sp, bold = true)
+}
 
 /** Gives the remote's focus back to the poster whose page was just closed. */
 @Composable
@@ -64,20 +74,19 @@ fun FilmsScreen(m: Model) {
     val all = m.films
     if (m.library.movies.isEmpty()) return NoContent(m, true, m.library.moviesProblem)
     val groups = m.filmGroups
-    val list = remember(all, group, if (group == FAVORITES) m.user.favorites else null) { when (group) { ALL -> all; FAVORITES -> all.filter { m.user.isFavorite(it.id) }; else -> all.filter { it.group == group } } }
+    val query = typed(m)
+    val inGroup = remember(all, group, if (group == FAVORITES) m.user.favorites else null) { when (group) { ALL -> all; FAVORITES -> all.filter { m.user.isFavorite(it.id) }; else -> all.filter { it.group == group } } }
+    val list = remember(inGroup, query) { inGroup.found(query, { if (group == ALL) it.group else "" }) { it.name } }
     Column(Modifier.fillMaxSize()) {
         GroupChips(m, listOf(ALL, FAVORITES) + groups, group, m.user.sortMovies, { by -> m.change { it.copy(sortMovies = by) } }) { group = it }
+        if (inGroup.isNotEmpty() && list.isEmpty()) return NothingFound(query)
         if (group == FAVORITES && list.isEmpty()) Empty(tr("No favorites yet"), tr("Hold a movie, or press the star on its page, to keep it here."))
         LazyVerticalGrid(GridCells.Adaptive(116.dp), Modifier.weight(1f), rememberLazyGridState(), contentPadding = PaddingValues(10.dp, 0.dp, 10.dp, 24.dp)) {
-            val going = m.user.continueWatching().filter { m.allowed(it.item) }
-            if (group == ALL && going.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    T(tr("Continue watching"), Modifier.padding(6.dp, 8.dp), 19.sp, bold = true)
-                    LazyRow { items(going) { p -> Poster(p.item.name, p.item.logo, Modifier.width(120.dp), p.at.toFloat() / p.length) { m.watch(p.item) } } }
-                    T(tr("All movies"), Modifier.padding(6.dp, 14.dp, 6.dp, 8.dp), 19.sp, bold = true)
-                }
+            val going = m.user.filmsToContinue().filter { m.allowed(it.item) }
+            if (group == ALL && query.isEmpty() && going.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Continue(tr("All movies")) { items(going) { p -> Poster(p.item.name, p.item.logo, Modifier.width(120.dp), p.at.toFloat() / p.length) { m.watch(p.item) } } }
             }
-            items(list, key = { it.id }) { f -> Poster(f.name, f.logo, returning(m, f.id), m.user.position(f.id)?.let { it.at.toFloat() / it.length }, m.user.isFavorite(f.id), { m.change { it.toggleFavorite(f.id) } }) { m.open(f, list) } }
+            items(list, key = { it.id }) { f -> Poster(f.name, f.logo, returning(m, f.id), m.user.position(f.id)?.let { it.at.toFloat() / it.length }, m.user.isFavorite(f.id), { m.change { it.toggleFavorite(f.id) } }) { m.open(f, inGroup) } }
         }
     }
 }
@@ -88,11 +97,23 @@ fun SeriesScreen(m: Model) {
     val all = m.series
     if (m.library.series.isEmpty()) return NoContent(m, false, m.library.seriesProblem)
     val groups = m.seriesGroups
-    val list = remember(all, group, if (group == FAVORITES) m.user.favorites else null) { when (group) { ALL -> all; FAVORITES -> all.filter { m.user.isFavorite(it.id) }; else -> all.filter { it.group == group } } }
+    val query = typed(m)
+    val inGroup = remember(all, group, if (group == FAVORITES) m.user.favorites else null) { when (group) { ALL -> all; FAVORITES -> all.filter { m.user.isFavorite(it.id) }; else -> all.filter { it.group == group } } }
+    val list = remember(inGroup, query) { inGroup.found(query, { if (group == ALL) it.group else "" }) { it.name } }
     Column(Modifier.fillMaxSize()) {
         GroupChips(m, listOf(ALL, FAVORITES) + groups, group, m.user.sortSeries, { by -> m.change { it.copy(sortSeries = by) } }) { group = it }
+        if (inGroup.isNotEmpty() && list.isEmpty()) return NothingFound(query)
         if (group == FAVORITES && list.isEmpty()) Empty(tr("No favorites yet"), tr("Hold a series, or press the star on its page, to keep it here."))
         LazyVerticalGrid(GridCells.Adaptive(116.dp), Modifier.weight(1f), rememberLazyGridState(), contentPadding = PaddingValues(10.dp, 0.dp, 10.dp, 24.dp)) {
+            val going = m.user.episodesToContinue().filter { m.allowed(it.item) }
+            if (group == ALL && query.isEmpty() && going.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Continue(tr("All series")) {
+                    items(going) { p ->
+                        val s = m.seriesOf(p.item)
+                        Poster(s?.name ?: p.item.name, s?.poster.orEmpty().ifBlank { p.item.logo }, Modifier.width(120.dp), p.at.toFloat() / p.length, under = if (s != null) p.item.name else "") { m.watch(p.item) }
+                    }
+                }
+            }
             items(list, key = { it.id }) { s -> Poster(s.name, s.poster, returning(m, s.id), null, m.user.isFavorite(s.id), { m.change { it.toggleFavorite(s.id) } }) { m.showSeries(s) } }
         }
     }
@@ -115,8 +136,7 @@ fun SearchScreen(m: Model) {
             if (canSpeak) IconPress(Icons.Mic, tr("Search by voice"), base = Raised, size = 50.dp) { runCatching { listen.launch(speak) } }
         }
         if (query.length < 2) return
-        val words = query.split(' ').filter { it.isNotBlank() }
-        fun hit(s: String) = words.all { s.contains(it, true) }
+        val hit = remember(query) { finder(query) }
         val live = remember(query, m.live) { m.live.filter { hit(it.name) }.take(40) }
         val shows = remember(query, m.guide, m.now) { m.live.asSequence().mapNotNull { c -> m.guide.forItem(c).firstOrNull { it.end > m.now && hit(it.title) }?.let { c to it } }.take(20).toList() }
         val films = remember(query, m.films) { m.films.filter { hit(it.name) }.take(30) }

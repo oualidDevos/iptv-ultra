@@ -250,7 +250,7 @@ fun SettingsScreen(m: Model) {
             T(tr("Playback"), Modifier.padding(top = 18.dp), 22.sp, bold = true)
             Switch(tr("Start with the last channel"), tr("Plays it as soon as the app opens"), m.user.startWithLastChannel) { on -> m.change { it.copy(startWithLastChannel = on) } }
             if (!LocalTv.current) Switch(tr("Keep playing in the background"), tr("Sound goes on when the screen is off"), m.user.keepPlayingInBackground) { on -> m.change { it.copy(keepPlayingInBackground = on) } }
-            T(tr("Iptv Ultra %s. A player only: it comes with no channels.", "0.7"), Modifier.padding(top = 18.dp), 14.sp, color = Mute)
+            T(tr("Iptv Ultra %s. A player only: it comes with no channels.", "0.8"), Modifier.padding(top = 18.dp), 14.sp, color = Mute)
         }
     }
     if (language) ChoiceDialog(tr("Language"), listOf(Choice(tr("Same as this device"), m.user.language.isEmpty()) { m.setLanguage("") }) + Words.names.map { (code, name) -> Choice(name, m.user.language == code) { m.setLanguage(code) } }) { language = false }
