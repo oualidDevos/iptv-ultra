@@ -125,10 +125,19 @@ fun SettingsScreen(m: Model) {
         }
         Section(t("Copy and backup")) {
             T(t("A backup file holds your logins, so keep it private. Downloads and reminders are not in it."), color = Mute)
-            T(t("The two are added together: nothing you have here is lost."), color = Mute)
+            T(t("Opening a backup adds to what is here. Nothing is lost."), color = Mute)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Action(t("Open a backup")) { pickFile("json", "txt")?.let { f -> m.launch { m.openBackup(f) } } }
                 Action(t("Save a backup")) { saveFile("iptv-ultra-backup.json")?.let { f -> m.launch { m.saveBackup(f) } } }
+            }
+        }
+        Section(t("Playback")) {
+            val on = m.user.startWithLastChannel
+            Press({ m.change { it.copy(startWithLastChannel = !on) } }, Modifier.fillMaxWidth(), base = Panel, active = on, pad = PaddingValues(13.dp, 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { T(t("Start with the last channel"), bold = true); T(t("Plays it as soon as the app opens"), size = 13.sp, color = Mute) }
+                    T(t(if (on) "On" else "Off"), color = Mute)
+                }
             }
         }
         Section(t("Language")) {

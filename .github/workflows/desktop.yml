@@ -66,6 +66,23 @@ jobs:
         run: |
           mkdir pictures
           ULTRA_PICTURES="$PWD/pictures" "desktop/build/compose/binaries/main/app/Iptv Ultra.app/Contents/MacOS/Iptv Ultra" --check media/film.mkv media/channel.ts media/hevc.mkv
+      - name: Take a picture of its window
+        continue-on-error: true
+        run: |
+          mkdir -p home pictures
+          cp media/channel.ts home/channel.ts
+          here="$PWD"
+          printf '#EXTM3U\n#EXTINF:-1 group-title="Tests",Test channel\nfile://%s/home/channel.ts\n#EXTINF:-1 group-title="Tests",Another channel\nhttp://127.0.0.1:9/2.ts\n' "$here" > home/t.m3u
+          echo '{"sources":[{"id":"t","name":"Tests","type":"M3U_FILE"}],"recent":["t/|Test channel|Tests"],"startWithLastChannel":true}' > home/user.json
+          # The first start reads the playlist and the second plays from it.
+          export ULTRA_HOME="$PWD/home"
+          app="desktop/build/compose/binaries/main/app/Iptv Ultra.app/Contents/MacOS/Iptv Ultra"
+          "$app" > first.txt 2>&1 & sleep 12; kill $!; sleep 1
+          "$app" > second.txt 2>&1 & sleep 15
+          screencapture -x pictures/window.png; kill $!
+          cat first.txt second.txt; ls -la home
+          sips -Z 1000 -s format jpeg -s formatOptions 50 pictures/window.png --out window.jpg > /dev/null
+          echo "PICTURE $(base64 -i window.jpg | tr -d '\n')"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "mac-${{ matrix.arch }}", path: "Iptv-Ultra-mac-*.dmg", compression-level: 0 }
@@ -103,6 +120,24 @@ jobs:
           "desktop/build/compose/binaries/main/app/Iptv Ultra/Iptv Ultra.exe" --check media/film.mkv media/channel.ts media/hevc.mkv | tee check.txt
           test "${PIPESTATUS[0]}" = 0
           cp desktop/build/compose/binaries/main/exe/*.exe Iptv-Ultra-windows.exe; ls -la *.exe
+      - name: Take a picture of its window
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p home pictures
+          cp media/channel.ts home/channel.ts
+          here="/$(cygpath -m "$PWD")"
+          printf '#EXTM3U\n#EXTINF:-1 group-title="Tests",Test channel\nfile://%s/home/channel.ts\n#EXTINF:-1 group-title="Tests",Another channel\nhttp://127.0.0.1:9/2.ts\n' "$here" > home/t.m3u
+          echo '{"sources":[{"id":"t","name":"Tests","type":"M3U_FILE"}],"recent":["t/|Test channel|Tests"],"startWithLastChannel":true}' > home/user.json
+          # The first start reads the playlist and the second plays from it.
+          export ULTRA_HOME="$(cygpath -w "$PWD/home")"
+          app="desktop/build/compose/binaries/main/app/Iptv Ultra/Iptv Ultra.exe"
+          "$app" > first.txt 2>&1 & sleep 12; taskkill //F //IM "Iptv Ultra.exe" || true; sleep 1
+          "$app" > second.txt 2>&1 & sleep 15
+          powershell -Command 'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save("window.jpg",[System.Drawing.Imaging.ImageFormat]::Jpeg)'
+          taskkill //F //IM "Iptv Ultra.exe" || true
+          cat first.txt second.txt; ls -la home
+          echo "PICTURE $(base64 -w0 window.jpg)"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows, path: Iptv-Ultra-windows.exe, compression-level: 0 }

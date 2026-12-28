@@ -37,6 +37,7 @@ A personal IPTV player for Android phones and Android TV, in one app. It is a pl
 
 - `core`: reading playlists, guides and Xtream accounts, and the saved state. Plain Kotlin, no Android.
 - `app`: the player (Media3 ExoPlayer) and the screens (Jetpack Compose).
+- `desktop`: the app for macOS and Windows, a build of its own. See `desktop/README.md`.
 
 ## Build
 

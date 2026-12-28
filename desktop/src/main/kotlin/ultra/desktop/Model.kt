@@ -137,6 +137,7 @@ class Model(val store: Store, private val scope: CoroutineScope) {
             if (catalog == null) busy = t("Loading")
             try {
                 var lib = catalog?.lib ?: io { store.library(s.id) }?.also { show(it) }
+                if (lib != null) startLast()
                 if (guide.isEmpty()) io { store.guide(s.id) }?.let { guide = it }
                 val old = lib == null || !lib.isComplete || now() - lib.updatedAt > 12 * Store.HOUR
                 if (force || old) {
@@ -160,6 +161,17 @@ class Model(val store: Store, private val scope: CoroutineScope) {
             } catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = explain(e) }
             busy = ""
         }
+    }
+
+    private var started = false
+    /** Plays the last channel once, when the app has just opened and the person wants that. */
+    private fun startLast() {
+        if (started) return
+        started = true
+        if (!user.startWithLastChannel || player.item != null || page != Page.LIVE) return
+        val live = catalog?.lib?.live.orEmpty().associateBy { user.key(it.id) }
+        val ok = allowed()
+        user.recent.firstNotNullOfOrNull { live[it] }?.takeIf { ok(it.group) }?.let { watch(it, live.values.filter { c -> ok(c.group) }) }
     }
 
     private fun now() = System.currentTimeMillis()

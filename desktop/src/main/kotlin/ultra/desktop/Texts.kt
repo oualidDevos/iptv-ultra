@@ -20,7 +20,7 @@ internal val more: Map<String, Pair<String, String>> = mapOf(
     "Unmute" to ("Remettre le son" to "إلغاء كتم الصوت"),
     "Leave full screen" to ("Quitter le plein écran" to "الخروج من ملء الشاشة"),
     "Checking the login" to ("Vérification du compte" to "جارٍ التحقق من الحساب"),
-    "The two are added together: nothing you have here is lost." to ("Tout est ajouté à ce que vous avez ici, rien n'est perdu." to "يُضاف كل شيء إلى ما لديك هنا دون فقدان أي شيء."),
+    "Opening a backup adds to what is here. Nothing is lost." to ("Ouvrir une sauvegarde complète ce que vous avez ici. Rien n'est perdu." to "فتح نسخة احتياطية يضيف إلى ما لديك هنا دون فقدان أي شيء."),
     "Unlock" to ("Déverrouiller" to "فتح القفل"),
 )
 
