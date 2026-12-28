@@ -501,6 +501,14 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
         change { it.watched(item.id) }
     }
 
+    /** Whether the page on screen shows the channel that plays, when that isn't full screen. */
+    val pictureInPage get() = playback.item?.kind == Kind.LIVE && tab == Tab.LIVE && !openDownloads && openArchive == null && openFilm == null && openSeries == null
+
+    /** Back means done watching, unless the page behind goes on showing the channel. A Chromecast plays on. */
+    fun closePlayer() { full = false; if (!pictureInPage) stopHere() }
+    /** Stops what plays on this device. */
+    fun stopHere() { if (!playback.remote) playback.stop() }
+
     /** Plays full screen. */
     fun watch(item: Item, from: List<Item> = emptyList(), startOver: Boolean = false) {
         if (!allowed(item)) { pinAsk = { watch(item, from, startOver) }; return }
@@ -512,6 +520,7 @@ class Model(private val store: Store, val playback: Playback, val downloads: Dow
     fun open(item: Item, from: List<Item> = emptyList()) {
         if (item.kind == Kind.MOVIE) { lastOpened = item.id; openFilm = item }
         else if (item.kind == Kind.EPISODE) watch(item, from)
+        else if (tab != Tab.LIVE) watch(item, from) // only the Live page has room for the picture
         else if (playback.item?.id == item.id && playback.status != Status.ERROR) full = true
         else play(item, from)
     }

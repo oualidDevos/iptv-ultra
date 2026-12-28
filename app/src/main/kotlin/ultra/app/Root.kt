@@ -45,12 +45,17 @@ fun Root(m: Model, pip: (() -> Unit)?) = CompositionLocalProvider(LocalLayoutDir
         m.user.sources.isEmpty() || m.addingSource -> AddSource(m)
         m.choosing -> PeopleScreen(m)
         else -> {
-            BackHandler(m.openDownloads || m.openArchive != null || m.openFilm != null || m.openSeries != null || m.tab != Tab.HOME) {
-                if (m.openDownloads) m.openDownloads = false else if (m.openArchive != null) m.openArchive = null else if (m.openFilm != null) m.openFilm = null else if (m.openSeries != null) m.openSeries = null else m.tab = Tab.HOME
+            BackHandler(m.openDownloads || m.openArchive != null || m.openFilm != null || m.openSeries != null || m.tab != Tab.HOME || playing && !m.playback.remote) {
+                if (m.openDownloads) m.openDownloads = false else if (m.openArchive != null) m.openArchive = null else if (m.openFilm != null) m.openFilm = null else if (m.openSeries != null) m.openSeries = null else { m.stopHere(); m.tab = Tab.HOME }
             }
+            // A TV has no bar with what is playing, so nothing goes on out of sight.
+            if (LocalTv.current && playing && !m.playback.remote && !m.pictureInPage) LaunchedEffect(Unit) { m.stopHere() }
             if (wide) Row(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Rail(m)
-                Column(Modifier.weight(1f).fillMaxHeight()) { Screen(m, true, kept) }
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    Column(Modifier.weight(1f)) { Screen(m, true, kept) }
+                    if (!LocalTv.current && playing && !m.pictureInPage) MiniPlayer(m)
+                }
             } else Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Column(Modifier.weight(1f)) { Screen(m, false, kept) }
                 if ((m.tab != Tab.LIVE || m.openArchive != null || m.openDownloads) && playing) MiniPlayer(m)

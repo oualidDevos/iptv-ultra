@@ -22,7 +22,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import ultra.core.*
 
-const val VERSION = "0.14"
+const val VERSION = "0.15"
 /** Where new versions can be published: as a release on GitHub, or as files on the branch "app" with a description of the same form. */
 private val RELEASES = listOf("https://api.github.com/repos/oualidDevos/iptv-ultra/releases/latest", "https://raw.githubusercontent.com/oualidDevos/iptv-ultra/app/latest.json")
 const val USER_AGENT = "IptvUltra/$VERSION (Android) ExoPlayer"

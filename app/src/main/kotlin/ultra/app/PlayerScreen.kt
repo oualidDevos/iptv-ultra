@@ -77,7 +77,7 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
     if (m.pip) { Video(p, Modifier.fillMaxSize().background(Color.Black)); return }
 
     val isTv = LocalTv.current
-    BackHandler { if (controls && isTv && p.status != Status.ERROR) controls = false else m.full = false }
+    BackHandler { if (controls && isTv && p.status != Status.ERROR) controls = false else m.closePlayer() }
     LaunchedEffect(controls, touched, p.status, choosing, about, menu) {
         if (controls && p.status == Status.PLAYING && choosing == null && about == null && menu.isEmpty()) { delay(5000); controls = false }
     }
@@ -143,7 +143,7 @@ private fun Player(m: Model, pip: (() -> Unit)?) {
                 Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.8f), Color.Transparent)))
                     .safeDrawingPadding().padding(20.dp, 14.dp, 20.dp, 40.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!isTv) IconPress(Icons.Back, tr("Back")) { m.full = false }
+                if (!isTv) IconPress(Icons.Back, tr("Back")) { m.closePlayer() }
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     T(if (live) "${item.number}  ${item.name}" else item.name, size = 24.sp, bold = true, lines = 1)
                     val under = m.seriesOf(item)?.name ?: item.group

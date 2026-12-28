@@ -6,7 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import java.io.File
 import kotlin.test.*
 import org.junit.Rule
@@ -23,7 +23,7 @@ import ultra.core.*
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])
 class ScreensTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
     private val time = 1798398000000L
     private val names = listOf("Atlas News", "Sport Un", "Canal Cuisine", "Kids Planet", "Ciné Nuit", "Radio Vue", "Docu Terre", "Musique 24", "Plein Air", "Retro TV")
     private val live = names.mapIndexed { i, n -> Item("c$i", n, "http://localhost:1/$i.m3u8", Kind.LIVE, listOf("News", "Sport", "Family")[i % 3], number = i + 1, epgId = "e$i") }
@@ -419,6 +419,29 @@ class ScreensTest {
         rule.onAllNodes(isFocused()).onFirst().performKeyInput { pressKey(Key.DirectionRight) }; rule.waitForIdle(); shot("tv-who")
         rule.onAllNodes(isFocused()).onFirst().performKeyInput { pressKey(Key.Enter) }
         rule.runOnIdle { assertEquals("Sara", m.user.person?.name) }; shot("tv-home-sara")
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-420dpi") fun backStopsTheSound() {
+        val m = start(false)
+        fun back() { rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }; rule.waitForIdle() }
+        // A film ends, whichever way back is pressed.
+        rule.runOnIdle { m.go(Tab.FILMS); m.watch(films[0], films) }; back()
+        rule.runOnIdle { assertFalse(m.full); assertNull(m.playback.item); assertEquals(Tab.FILMS, m.tab); m.watch(films[0], films) }
+        rule.onNodeWithContentDescription("Back").performClick(); rule.runOnIdle { assertNull(m.playback.item) }
+        // A channel goes on in the Live page, where it can be seen, and ends when that is left.
+        rule.runOnIdle { m.go(Tab.LIVE); m.watch(live[0], live) }; back()
+        rule.runOnIdle { assertEquals("c0", m.playback.item?.id); assertFalse(m.full) }; back()
+        rule.runOnIdle { assertNull(m.playback.item); assertEquals(Tab.HOME, m.tab) }
+        // From anywhere else it opens full screen, and back ends it.
+        rule.runOnIdle { m.go(Tab.SEARCH); m.open(live[1], live); assertTrue(m.full) }; back(); rule.runOnIdle { assertNull(m.playback.item) }
+        // What was left playing by going to another page ends too.
+        rule.runOnIdle { m.go(Tab.LIVE); m.play(live[0], live); m.go(Tab.HOME); assertNotNull(m.playback.item) }; back(); rule.runOnIdle { assertNull(m.playback.item) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-television-xhdpi") fun tvPlaysNothingOutOfSight() {
+        val m = start(true)
+        rule.runOnIdle { m.play(live[0], live) }; rule.runOnIdle { assertNotNull(m.playback.item); m.go(Tab.FILMS) }; rule.waitForIdle()
+        rule.runOnIdle { assertNull(m.playback.item) }
     }
 
     private fun updating(tv: Boolean): Model {
